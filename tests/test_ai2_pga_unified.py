@@ -23,6 +23,35 @@ class TestPGAOneclick(unittest.TestCase):
             "Salary":[7800+(i%8)*200 for i in range(n)],
             "Status":["Active"]*n,
         })
+    def test_unified_optimizer_ignores_cached_legacy_module(self):
+        import importlib
+        import sys
+        from types import ModuleType
+        from pathlib import Path
+        import ai2_pga_joint_optimizer as loader
+        fake=ModuleType("portfolio_optimizer")
+        fake.optimize_portfolio=lambda predictions, settings=None: None
+        with patch.dict(sys.modules,{"portfolio_optimizer":fake}):
+            reloaded=importlib.reload(loader)
+            self.assertIn("scenario_scores",__import__("inspect").signature(reloaded.optimize_portfolio).parameters)
+            self.assertEqual(Path(reloaded._module.__file__).resolve(),
+                Path(__file__).resolve().parents[1]/"portfolio_optimizer.py")
+
+    def test_pga_saved_uploads_are_event_specific(self):
+        from tempfile import TemporaryDirectory
+        from ai2_pga_event_uploads import event_key, save_event_upload, restore_event_upload
+        from ai2_local_storage import list_history
+        with TemporaryDirectory() as directory:
+            k=event_key("Event A","Course A","2026-12-03","dk")
+            other=event_key("Event A","Course A","2027-12-03","dk")
+            save_event_upload(directory,k,"salary.csv",b"test data")
+            save_event_upload(directory,k,"salary.csv",b"test data")
+            restored=restore_event_upload(directory,k)
+            self.assertEqual(restored.name,"salary.csv")
+            self.assertEqual(restored.getvalue(),b"test data")
+            self.assertIsNone(restore_event_upload(directory,other))
+            self.assertEqual(list_history(directory,"PGA",k),[])
+
     def test_twenty_player_no_cut_eight_lineups(self):
         result=run_tournament(self.slate(20),tournament="Small Field Fixture",
             course_par=72,no_cut=True,sims=1000,seed=42,lineup_count=8,

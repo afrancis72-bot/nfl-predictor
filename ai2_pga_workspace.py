@@ -4,6 +4,10 @@ from datetime import date
 from io import BytesIO
 import hashlib
 import secrets
+import os
+import sqlite3
+from pathlib import Path
+from ai2_pga_event_uploads import event_key, save_event_upload, restore_event_upload
 
 import pandas as pd
 import streamlit as st
@@ -55,7 +59,29 @@ with tab_tournament:
         course_par=int(st.selectbox("Course par",[70,71,72,73],index=2,key="pga_par"))
     with c3:
         sims=int(st.selectbox("Tournament simulations",[1000,3000,5000],index=1,key="pga_sims"))
-    dk_file=st.file_uploader("2. DraftKings golf salary slate — current event",
+    reuse_event_uploads=st.checkbox("Reuse saved uploads for this exact tournament and course/date",
+        value=False,key="pga_reuse_event_uploads_v1")
+    st.caption("New PGA tournament uploads are saved locally when tournament and course are entered. "
+               "Restore only files for the exact event; saved files survive restarts if the app data directory is retained.")
+    def event_upload(label, *, type, key, disabled=False):
+        uploaded=st.file_uploader(label,type=type,key=key,disabled=disabled)
+        if disabled:
+            return None
+        kind=event_key(tournament,course,start_date,key)
+        data_dir=Path(os.environ.get("AI2_DATA_DIR",str(Path.home()/"TEAM_AI2_Pro_Data"))).expanduser()
+        try:
+            if uploaded is not None:
+                save_event_upload(data_dir,kind,uploaded.name,uploaded.getvalue())
+                return uploaded
+            if reuse_event_uploads:
+                saved=restore_event_upload(data_dir,kind)
+                if saved is not None:
+                    st.caption("Restored event file: "+saved.name)
+                    return saved
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            st.warning("PGA upload storage unavailable: "+str(exc))
+        return uploaded
+    dk_file=event_upload("2. DraftKings golf salary slate — current event",
             type=["csv"],key="ai2_pga_dk")
     dk=None
     if dk_file is not None:
@@ -65,10 +91,10 @@ with tab_tournament:
         except Exception as exc:
             st.error(f"DraftKings field check: {exc}")
     with st.expander("Optional golfer research, course pars and advanced portfolio settings"):
-        independent_file=st.file_uploader(
+        independent_file=event_upload(
             "RickRunGood / independent SG Stats Bank CSV (preferred measured golfer input)",
             type=["csv"],key="ai2_pga_independent")
-        rrg_fit_file=st.file_uploader(
+        rrg_fit_file=event_upload(
             "RickRunGood Course Fit / Player Fit CSV (optional, separate from SG)",
             type=["csv"],key="ai2_pga_rrg_fit")
         st.caption(
@@ -78,13 +104,13 @@ with tab_tournament:
             "ARG 8%) rather than copying the site's overall weighting. "
             "The adjustment is deliberately small and shown per golfer."
         )
-        otis_file=st.file_uploader("OTIS Advanced Course-Fit CSV (optional comparison and fallback)",
+        otis_file=event_upload("OTIS Advanced Course-Fit CSV (optional comparison and fallback)",
                                 type=["csv"],key="ai2_pga_otis")
         st.markdown("#### AI² Course-Weighted PGA Model")
         weighted_mode=st.checkbox("Enable adjustable PGA source and category weights",
             value=False,key="pga_four_source_active_v1",
             help="The existing PGA model remains unchanged when this is off. The new weights affect V11 scoring and the joint lineup optimizer.")
-        weighted_file=st.file_uploader("RunGood weighted strokes gained CSV (SG OTT/APP/ARG/PUTT (w))",
+        weighted_file=event_upload("RunGood weighted strokes gained CSV (SG OTT/APP/ARG/PUTT (w))",
             type=["csv"],key="pga_weighted_csv_v1",disabled=not weighted_mode)
         if weighted_mode:
             st.caption("Source weights (relative percentages; normalized automatically). With no RunGood Course Fit, set its share to zero.")
@@ -149,7 +175,7 @@ with tab_tournament:
             "Recent results receive only a SMALL uncalibrated adjustment; historical "
             "event results are shown as evidence, NOT automatically counted as SG."
         )
-        holes_file=st.file_uploader("Verified 18-hole par CSV (optional)",
+        holes_file=event_upload("Verified 18-hole par CSV (optional)",
                                  type=["csv"],key="ai2_pga_holes")
         st.caption("If hole pars are missing, the V11 engine uses a generic par-matched layout. It is provisional.")
         st.markdown("#### Optional automatic course weather")
