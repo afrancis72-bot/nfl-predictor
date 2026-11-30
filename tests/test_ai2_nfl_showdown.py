@@ -11,7 +11,7 @@ class ShowdownTests(unittest.TestCase):
             for slot in ("CPT","FLEX"):
                 rows.append({"Name":f"P{i}","ID":str(100+2*i+(slot=="CPT")),"Position":["QB","RB","WR","TE","K","DST"][i%6],
                              "TeamAbbrev":"CAR" if i<6 else "TB","Roster Position":slot,
-                             "Salary":12000 if slot=="CPT" else 8000,"Game Info":"CAR@TB 11/30/2026 08:15PM ET","Status":""})
+                             "Salary":11400 if slot=="CPT" else 7600,"Game Info":"CAR@TB 11/30/2026 08:15PM ET","Status":""})
         return pd.DataFrame(rows)
     def test_portfolio(self):
         s,teams=parse_showdown(self.fixture().to_csv(index=False).encode())
@@ -23,7 +23,7 @@ class ShowdownTests(unittest.TestCase):
         slots=["CPT","FLEX1","FLEX2","FLEX3","FLEX4","FLEX5"]
         self.assertEqual(len({frozenset(r) for r in result[slots].to_numpy()}),4)
         self.assertLessEqual(pd.Series(result[slots].to_numpy().ravel()).value_counts().max(),3)
-        self.assertTrue(result.Salary.eq(50000).all())
+        self.assertTrue(result.Salary.eq(49400).all())
         self.assertEqual(len(export_showdown_ids(result,s)),4)
         self.assertTrue(result.equals(select_showdown(s,names,matrix,count=4,exposure=.75)))
     def test_missing_pair(self):
