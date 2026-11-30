@@ -1,0 +1,19 @@
+name: Unified NFL Showdown draft checks
+on:
+  push:
+    branches: [feature/unified-nfl-showdown-draft, feature/unified-ai2-platform]
+    paths: ['ai2_nfl_showdown*.py','unified_app.py','tests/test_ai2_nfl_showdown.py','.github/workflows/unified-nfl-showdown.yml']
+  pull_request:
+    paths: ['ai2_nfl_showdown*.py','unified_app.py','tests/test_ai2_nfl_showdown.py','.github/workflows/unified-nfl-showdown.yml']
+jobs:
+  showdown:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy pandas scipy requests beautifulsoup4 streamlit
+      - run: python -m py_compile unified_app.py ai2_nfl_showdown.py ai2_nfl_showdown_workspace.py
+      - run: python -m unittest discover -s tests -p 'test_ai2_nfl_showdown.py' -v
+      - run: python -m unittest discover -s tests -p 'test_showdown_dk_export.py' -v

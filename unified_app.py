@@ -162,6 +162,11 @@ else:
                f"{_LIVE_BUILD['branch']} / {_LIVE_BUILD['entrypoint']}")
     st.caption("TEAM AI² Pro · NFL portfolio builder and NBA player-prop research engine. Models remain experimental.")
     if sport == "NFL":
+        nfl_format = st.radio("NFL contest format", ["Classic", "Showdown"], horizontal=True, key="ai2_nfl_contest_format")
+        if nfl_format == "Showdown":
+            from ai2_nfl_showdown_workspace import render_showdown
+            render_showdown()
+            st.stop()
         from hashlib import sha256 as _ai2_sha256
         from ai2_nfl_oneclick import build_oneclick_portfolio
         from ai2_nfl_availability_auto import (
