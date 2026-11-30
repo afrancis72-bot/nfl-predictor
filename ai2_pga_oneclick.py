@@ -16,7 +16,15 @@ import numpy as np
 import pandas as pd
 
 from pga_predictor_pro import Config as PGAConfig, predict_from_dataframes
-from golf_first_v11 import simulate_golf_first
+# Resolve the unified simulator by its actual file, not a legacy module
+# with the same name that may already be cached in sys.modules.
+_golf_simulator_spec = importlib.util.spec_from_file_location(
+    "_ai2_unified_golf_first_v11", Path(__file__).resolve().with_name("golf_first_v11.py"))
+if _golf_simulator_spec is None or _golf_simulator_spec.loader is None:
+    raise ImportError("Unified PGA golf-first simulator unavailable.")
+_golf_simulator = importlib.util.module_from_spec(_golf_simulator_spec)
+_golf_simulator_spec.loader.exec_module(_golf_simulator)
+simulate_golf_first = _golf_simulator.simulate_golf_first
 from four_source_blend import blend_four_sources, SOURCE_DEFAULTS, CATEGORY_DEFAULTS, ADVANCED_DEFAULTS
 from pga_official_season_stats import fill_missing_measured_stats
 from pga_input_integrity import player_key as _golfer_identity_key
@@ -438,7 +446,18 @@ def run_tournament(dk,tournament,course_par,no_cut,cut_size=65,hole_frame=None,
         no_cut=bool(no_cut),cut_size=int(cut_size),hole_pars=holes
     )
     cuts=diagnostics.pop("made_cut_samples",None)
-    if cuts is None or cuts.shape!=draws.shape:
+    expected_shape=(int(sims),len(predicted))
+    if draws.shape!=expected_shape or len(predicted)!=len(dk):
+        raise ValueError("Golf score simulation was not aligned with the field. No portfolio exported.")
+    # A verified no-cut simulation has an all-true cut matrix by definition.
+    # Never infer missing cut worlds for standard-cut tournaments.
+    if cuts is None and bool(no_cut) and diagnostics.get("no_cut") is True:
+        cuts=np.ones(expected_shape,dtype=bool)
+        diagnostics["cut_world_source"]="explicit no-cut format (all golfers advance)"
+    else:
+        diagnostics["cut_world_source"]="simulator"
+    if (cuts is None or cuts.shape!=draws.shape or cuts.dtype!=np.bool_
+            or (bool(no_cut) and not cuts.all())):
         raise ValueError("Golf cut-event simulation was not aligned with scores. No portfolio exported.")
     predicted=_ensure_coverage_for_optimizer(predicted)
     if four_source_mode:

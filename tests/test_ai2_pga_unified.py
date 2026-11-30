@@ -23,6 +23,35 @@ class TestPGAOneclick(unittest.TestCase):
             "Salary":[7800+(i%8)*200 for i in range(n)],
             "Status":["Active"]*n,
         })
+    def test_twenty_player_no_cut_eight_lineups(self):
+        result=run_tournament(self.slate(20),tournament="Small Field Fixture",
+            course_par=72,no_cut=True,sims=1000,seed=42,lineup_count=8,
+            max_exposure=.5,salary_floor=46500,min_unique=2,
+            strategy="GPP Ceiling")
+        self.assertEqual(len(result["summary"]),8)
+        self.assertEqual(result["raw_cuts"].shape,(1000,20))
+        self.assertTrue(result["raw_cuts"].all())
+        self.assertLessEqual(result["exposure"].lineups.max(),4)
+        self.assertEqual(len(result["lineups"]),48)
+        self.assertTrue(result["summary"].salary.between(46500,50000).all())
+
+    def test_missing_cut_matrix_fallback_only_for_no_cut(self):
+        import ai2_pga_oneclick as module
+        real_sim=module.simulate_golf_first
+        def missing_cut(*args,**kwargs):
+            p,d,m=real_sim(*args,**kwargs)
+            m.pop("made_cut_samples")
+            return p,d,m
+        kwargs=dict(tournament="Cut Matrix Fixture",course_par=72,sims=1000,
+                    seed=42,lineup_count=2,max_exposure=.5,
+                    salary_floor=46500,min_unique=2)
+        with patch.object(module,"simulate_golf_first",side_effect=missing_cut):
+            result=run_tournament(self.slate(20),no_cut=True,**kwargs)
+            self.assertTrue(result["raw_cuts"].all())
+            self.assertIn("explicit no-cut",result["diagnostics"]["cut_world_source"])
+            with self.assertRaisesRegex(ValueError,"cut-event simulation"):
+                run_tournament(self.slate(20),no_cut=False,cut_size=10,**kwargs)
+
     def test_current_dk_field_and_real_id_parsing(self):
         d=parse_dk(self.slate())
         self.assertEqual(len(d),24)
