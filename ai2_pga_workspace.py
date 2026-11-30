@@ -208,6 +208,12 @@ with tab_tournament:
             locks=st.multiselect("Lock golfers (optional)",golfer_names,key="pga_locks")
             exclusions=st.multiselect("Exclude golfers (optional)",
                                       [x for x in golfer_names if x not in locks],key="pga_exclusions")
+            if len(golfer_names)-len(exclusions)<required_distinct:
+                st.warning(
+                    f"Exposure infeasible: {len(golfer_names)-len(exclusions)} available golfers "
+                    f"but at least {required_distinct} required. Increase the exposure cap or reduce lineups.")
+            if cut_type.startswith("No cut") and strategy=="Cut Equity":
+                st.info("All golfers advance in the no-cut simulation. GPP Ceiling or Balanced differentiates the lineups by scoring instead.")
         else:
             locks=[]; exclusions=[]
         seed_mode=st.selectbox("Seed mode",["Fixed","Fibonacci preset","Fresh random"],
