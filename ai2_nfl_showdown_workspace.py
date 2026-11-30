@@ -27,6 +27,7 @@ def render_showdown():
             selected.append(col.selectbox(f"{team} confirmed starting {pos}",["Select after checking status"]+names,key=f"sd_{digest}_{team}_{pos}"))
     count=st.number_input("Lineups",min_value=1,max_value=10,value=4,step=1,key="sd_count")
     exposure=st.selectbox("Maximum player exposure", [.5,.75,1.],index=1,format_func=lambda v:f"{v:.0%}",key="sd_exp")
+    st.caption(f"Effective limit: {int(count*exposure+1e-9)} appearances per player. Settings are never relaxed automatically.")
     floor=st.number_input("Minimum total salary",45000,50000,45000,100,key="sd_floor")
     seed=st.number_input("Simulation seed",0,2147483647,42,1,key="sd_seed")
     excludes=st.multiselect("Exclude from lineup selection only (not football simulation)",f.Name.tolist(),key="sd_excludes_"+digest)
