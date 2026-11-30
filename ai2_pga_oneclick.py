@@ -29,7 +29,7 @@ from four_source_blend import blend_four_sources, SOURCE_DEFAULTS, CATEGORY_DEFA
 from pga_official_season_stats import fill_missing_measured_stats
 from pga_input_integrity import player_key as _golfer_identity_key
 from ai2_pga_historical_evidence import name_key, extract_finish_history
-from portfolio_optimizer import PortfolioSettings, optimize_portfolio
+from ai2_pga_joint_optimizer import PortfolioSettings, optimize_portfolio
 from ai2_pga_portfolio_scenarios import audit_portfolio_worlds
 from round_parlay import (build_round_ratings,simulate_groups,build_six_leg_tickets,
                           normalize_live_results,normalize_groupings_upload)

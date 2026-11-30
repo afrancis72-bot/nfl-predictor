@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-from portfolio_optimizer import PortfolioSettings, optimize_portfolio
+from ai2_pga_joint_optimizer import PortfolioSettings, optimize_portfolio
 from ai2_pga_portfolio_scenarios import audit_portfolio_worlds
 
 STAT_LABELS = {
