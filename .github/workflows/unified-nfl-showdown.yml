@@ -1,7 +1,7 @@
 name: Unified NFL Showdown draft checks
 on:
   push:
-    branches: [feature/unified-nfl-showdown-draft, feature/unified-ai2-platform]
+    branches: [feature/unified-nfl-showdown-draft, fix/unified-showdown-portfolio-feasibility, feature/unified-ai2-platform]
     paths: ['ai2_nfl_showdown*.py','unified_app.py','tests/test_ai2_nfl_showdown.py','.github/workflows/unified-nfl-showdown.yml']
   pull_request:
     paths: ['ai2_nfl_showdown*.py','unified_app.py','tests/test_ai2_nfl_showdown.py','.github/workflows/unified-nfl-showdown.yml']

@@ -137,10 +137,101 @@ def build_showdown(salary, *, starters, kickers, seed=42, count=4, exposure=.75,
     if len(set(names))!=len(names):
         raise ValueError("Ambiguous simulated player identities")
     matrix=np.column_stack([x[1] for x in columns]) if columns else np.empty((10000,0))
-    lines=select_showdown(s,names,matrix,count=count,exposure=exposure,floor=floor)
+    try:
+        lines=select_showdown(s,names,matrix,count=count,exposure=exposure,floor=floor)
+    except ValueError as exc:
+        raise ValueError(str(exc)+" Eligible pool ("+str(len(names))+"): "+", ".join(names)) from exc
     return {"lineups":lines,"ids":export_showdown_ids(lines,s),"projections":pd.DataFrame(projections),
             "pool_audit":pd.DataFrame(audit["player_pool_coverage"]),"season":season,"week":week,
             "role_defense_strength":options.get("role_defense_strength",0.)}
+
+def _full_pool_portfolio(fs,cs,team,proxy,count,max_use,floor):
+    """Exact binary roster feasibility over ALL eligible players, not a top-N list.
+    Additive ceiling proxy is only a fallback objective; report actual shared worlds.
+    A time limit is not evidence of infeasibility.
+    """
+    from scipy.optimize import milp, Bounds, LinearConstraint
+    from scipy.sparse import coo_matrix
+    n=len(fs)
+    pairs=list(itertools.combinations(range(count),2))
+    size=2*count*n+len(pairs)*n
+    def x(l,i): return l*n+i
+    def c(l,i): return count*n+l*n+i
+    ri=[];ci=[];v=[];lo=[];hi=[]
+    def row(items,lower,upper):
+        r=len(lo)
+        for j,a in items:
+            ri.append(r);ci.append(j);v.append(float(a))
+        lo.append(lower);hi.append(upper)
+    objective=np.zeros(size)
+    for l in range(count):
+        row([(x(l,i),1) for i in range(n)],6,6)
+        row([(c(l,i),1) for i in range(n)],1,1)
+        row([(x(l,i),fs[i]) for i in range(n)]+[(c(l,i),cs[i]-fs[i]) for i in range(n)],floor,50000)
+        for t in sorted(set(team)):
+            row([(x(l,i),1) for i in range(n) if team[i]==t],1,5)
+        for i in range(n):
+            row([(c(l,i),1),(x(l,i),-1)],-np.inf,0)
+            objective[x(l,i)]=-proxy[i]
+            objective[c(l,i)]=-.5*proxy[i]
+        if l:
+            # Order by captain index to remove equivalent lineup permutations.
+            row([(c(l-1,i),i) for i in range(n)]+[(c(l,i),-i) for i in range(n)],-np.inf,-1)
+    for i in range(n):
+        row([(x(l,i),1) for l in range(count)],0,max_use)
+        row([(c(l,i),1) for l in range(count)],0,1)
+    for p,(a,b) in enumerate(pairs):
+        z=[2*count*n+p*n+i for i in range(n)]
+        for i in range(n):
+            row([(x(a,i),1),(x(b,i),1),(z[i],-1)],-np.inf,1)
+        row([(j,1) for j in z],0,5)
+    A=coo_matrix((v,(ri,ci)),shape=(len(lo),size)).tocsc()
+    res=milp(objective,integrality=np.ones(size),bounds=Bounds(0,1),
+             constraints=LinearConstraint(A,lo,hi),options={"time_limit":25.0,"mip_rel_gap":.03})
+    if res.x is None:
+        if res.status==2:
+            raise ValueError(f"No legal portfolio exists for {count} lineups, {n} eligible players, "
+                             f"max {max_use} appearances/player, salary floor ${floor:,}, and distinct captains/rosters. "
+                             "Review exclusions or explicitly change settings.")
+        raise ValueError("Full-pool solver did not establish feasibility within its search limit; no constraints were relaxed.")
+    rounded=np.rint(res.x)
+    if not np.allclose(res.x,rounded,atol=1e-5) or np.any(A@rounded<np.asarray(lo)-1e-5) or np.any(A@rounded>np.asarray(hi)+1e-5):
+        raise ValueError("Full-pool solver returned no verified integer portfolio")
+    result=[]
+    for l in range(count):
+        capt=next(i for i in range(n) if rounded[c(l,i)]==1)
+        roster=[i for i in range(n) if rounded[x(l,i)]==1]
+        ids=tuple(i for i in roster if i!=capt)
+        result.append((0.,capt,ids,int(fs[list(ids)].sum()+cs[capt])))
+    return result
+
+
+def _exact_shortlist(candidates,n,count,max_use):
+    """Joint optimization rather than greedy first-fit selection."""
+    from scipy.optimize import milp, Bounds, LinearConstraint
+    from scipy.sparse import coo_matrix
+    if not candidates: return None
+    rosters={}
+    for j,(_,capt,ids,_) in enumerate(candidates):
+        rosters.setdefault(frozenset((capt,)+ids),[]).append(j)
+    rows=[];cols=[];vals=[]
+    for j,(_,capt,ids,_) in enumerate(candidates):
+        for r in [0]+[1+i for i in (capt,)+ids]+[1+n+capt]:
+            rows.append(r);cols.append(j);vals.append(1.)
+    for k,indices in enumerate(rosters.values()):
+        for j in indices:
+            rows.append(1+2*n+k);cols.append(j);vals.append(1.)
+    upper=np.asarray([count]+[max_use]*n+[1]*(n+len(rosters)),float)
+    lower=np.zeros_like(upper);lower[0]=count
+    A=coo_matrix((vals,(rows,cols)),shape=(len(upper),len(candidates))).tocsc()
+    res=milp(-np.asarray([q[0] for q in candidates]),integrality=np.ones(len(candidates)),
+             bounds=Bounds(0,1),constraints=LinearConstraint(A,lower,upper),
+             options={"time_limit":10.0,"mip_rel_gap":.01})
+    if res.x is None:return None
+    x=np.rint(res.x)
+    if not np.allclose(res.x,x,atol=1e-5) or np.any(A@x<lower-1e-5) or np.any(A@x>upper+1e-5):return None
+    return [q for q,a in zip(candidates,x) if a==1]
+
 
 def select_showdown(s,names,matrix,*,count=4,exposure=.75,floor=45000):
     """Shortlist by individual ceiling; rank by actual shared-world lineup outcomes.
@@ -180,26 +271,15 @@ def select_showdown(s,names,matrix,*,count=4,exposure=.75,floor=45000):
     max_use=math.floor(count*exposure+1e-9)
     if max_use<1 or max_use*n<count*6:
         raise ValueError("Exposure cap mathematically infeasible")
-    # Try different high-ranking starts; no forced captain/athlete exposure relaxation.
-    selected=None
-    for start in range(min(40,len(candidates))):
-        portfolio=[];used=np.zeros(n,int);captains=set();rosters=set()
-        for candidate in [candidates[start]]+candidates:
-            _,capt,ids,_=candidate
-            roster=frozenset((capt,)+ids)
-            if capt in captains or roster in rosters or any(used[i]>=max_use for i in roster):
-                continue
-            portfolio.append(candidate);captains.add(capt);rosters.add(roster)
-            for i in roster: used[i]+=1
-            if len(portfolio)==count: break
-        if len(portfolio)==count:
-            if selected is None or sum(x[0] for x in portfolio)>sum(x[0] for x in selected): selected=portfolio
+    selected=_exact_shortlist(candidates,n,count,max_use)
+    method="joint ceiling shortlist"
     if selected is None:
-        raise ValueError("No complete portfolio found in ceiling shortlist; review salary/exposure constraints")
+        selected=_full_pool_portfolio(fs,cs,team,proxy,count,max_use,floor)
+        method="full eligible pool feasibility / additive ceiling fallback"
     result=[]
     for _,capt,ids,cost in selected:
         world=1.5*holdout[:,capt]+holdout[:,ids].sum(axis=1)
         result.append(dict(zip(SLOTS,[names[capt]]+[names[i] for i in ids]))|
-                      {"Salary":cost,"Mean":round(float(world.mean()),2),"P90":round(float(np.quantile(world,.9)),2),
+                      {"Salary":cost,"Selection method":method,"Mean":round(float(world.mean()),2),"P90":round(float(np.quantile(world,.9)),2),
                        "P99":round(float(np.quantile(world,.99)),2)})
     return pd.DataFrame(result)
