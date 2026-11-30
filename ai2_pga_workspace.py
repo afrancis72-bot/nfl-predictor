@@ -59,16 +59,33 @@ with tab_tournament:
         course_par=int(st.selectbox("Course par",[70,71,72,73],index=2,key="pga_par"))
     with c3:
         sims=int(st.selectbox("Tournament simulations",[1000,3000,5000],index=1,key="pga_sims"))
+    if "pga_recovery_code_v1" not in st.session_state:
+        st.session_state["pga_recovery_code_v1"]=secrets.token_urlsafe(24)
+    recovery_code=st.text_input("Private upload recovery code (copy and keep before restarting)",
+        type="password",key="pga_recovery_code_v1")
     reuse_event_uploads=st.checkbox("Reuse saved uploads for this exact tournament and course/date",
         value=False,key="pga_reuse_event_uploads_v1")
-    st.caption("New PGA tournament uploads are saved locally when tournament and course are entered. "
-               "Restore only files for the exact event; saved files survive restarts if the app data directory is retained.")
+    st.caption("Tournament uploads are saved under your recovery code when tournament and course are entered. "
+               "Keep the code private; restore requires the same code and event. "
+               "Files survive restarts only if the app data directory is retained.")
     def event_upload(label, *, type, key, disabled=False):
         uploaded=st.file_uploader(label,type=type,key=key,disabled=disabled)
         if disabled:
             return None
-        kind=event_key(tournament,course,start_date,key)
+        kind=event_key(tournament,course,start_date,key,recovery_code)
+        event_identity=(tournament.strip().casefold(),course.strip().casefold(),str(start_date))
+        bindings=st.session_state.setdefault("_pga_event_upload_bindings",{})
         data_dir=Path(os.environ.get("AI2_DATA_DIR",str(Path.home()/"TEAM_AI2_Pro_Data"))).expanduser()
+        if uploaded is None:
+            bindings.pop(key,None)
+        else:
+            digest=hashlib.sha256(uploaded.getvalue()).hexdigest()
+            previous=bindings.get(key)
+            if previous is not None and previous[0]!=event_identity and previous[1]==digest:
+                st.warning("This upload belongs to a different tournament setup. Clear it and select the correct event file.")
+                uploaded=None
+            elif tournament.strip() and course.strip():
+                bindings[key]=(event_identity,digest)
         try:
             if uploaded is not None:
                 save_event_upload(data_dir,kind,uploaded.name,uploaded.getvalue())

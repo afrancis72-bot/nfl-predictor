@@ -4,11 +4,11 @@ import hashlib
 import json
 from ai2_local_storage import save_file, load_file
 
-def event_key(tournament, course, start_date, slot):
-    if not str(tournament).strip() or not str(course).strip():
+def event_key(tournament, course, start_date, slot, recovery_code):
+    if not str(tournament).strip() or not str(course).strip() or len(str(recovery_code)) < 24:
         return None
     identity = [str(tournament).strip().casefold(), str(course).strip().casefold(),
-                str(start_date)]
+                str(start_date), str(recovery_code)]
     digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
     return "Tournament uploads/" + digest + "/" + slot
 

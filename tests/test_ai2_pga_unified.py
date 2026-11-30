@@ -42,14 +42,17 @@ class TestPGAOneclick(unittest.TestCase):
         from ai2_pga_event_uploads import event_key, save_event_upload, restore_event_upload
         from ai2_local_storage import list_history
         with TemporaryDirectory() as directory:
-            k=event_key("Event A","Course A","2026-12-03","dk")
-            other=event_key("Event A","Course A","2027-12-03","dk")
+            k=event_key("Event A","Course A","2026-12-03","dk","x"*32)
+            other=event_key("Event A","Course A","2027-12-03","dk","x"*32)
+            private=event_key("Event A","Course A","2026-12-03","dk","y"*32)
+            self.assertIsNone(event_key("Event A","Course A","2026-12-03","dk","short"))
             save_event_upload(directory,k,"salary.csv",b"test data")
             save_event_upload(directory,k,"salary.csv",b"test data")
             restored=restore_event_upload(directory,k)
             self.assertEqual(restored.name,"salary.csv")
             self.assertEqual(restored.getvalue(),b"test data")
             self.assertIsNone(restore_event_upload(directory,other))
+            self.assertIsNone(restore_event_upload(directory,private))
             self.assertEqual(list_history(directory,"PGA",k),[])
 
     def test_twenty_player_no_cut_eight_lineups(self):
