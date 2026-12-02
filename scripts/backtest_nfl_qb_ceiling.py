@@ -5,16 +5,18 @@ Compared with both the unchanged engine and the previous contextual candidate.
 """
 import argparse
 import json
+import time
 from pathlib import Path
 import numpy as np
 import pandas as pd
 from props_data import fetch_weekly
+from props_matchup import SCHEDULE_URL
 from ai2_nfl_snap_roles import fetch_snap_counts
 from scripts.backtest_nfl_player_dk_means import GAMES_SOURCE,evaluate
 from scripts.backtest_nfl_matchup_simulator import match_results,paired_metrics
 
 TRAIN=(10,11,12)
-TEST=(5,6,7,8,13)
+TEST=(5,6,7,8)  # Week 13 was not yet played on 2026-12-02.
 ARMS={
     "original":(False,0.,False,False),
     "context_role":(True,.5,False,False),
@@ -42,7 +44,38 @@ def score(base,rows):
     return {"overall":quality(pair),"position":groups,
             "qb_wr":quality(pair[pair.position.isin(["QB","WR"])])},pair
 
+def validate_completed_weeks(schedules, season, weeks):
+    """Reject unavailable evaluation periods before expensive model training."""
+    required={"season","week","game_type","weekday","home_score","away_score","home_team","away_team"}
+    if not required.issubset(schedules.columns):
+        raise ValueError(f"Missing schedule fields: {sorted(required-set(schedules.columns))}")
+    for week in weeks:
+        games=schedules.loc[schedules.season.eq(season)&schedules.week.eq(week)&
+            schedules.game_type.eq("REG")&schedules.weekday.eq("Sunday")]
+        if games.empty or games[["home_score","away_score"]].isna().any().any():
+            raise ValueError(f"No complete Sunday schedule for {season} W{week}; evaluation cannot proceed")
+
+
+def load_schedule():
+    """Retry transient downloads; fall back only to another nflverse schedule endpoint."""
+    errors=[]
+    for url in (GAMES_SOURCE,SCHEDULE_URL):
+        for attempt in range(3):
+            try:
+                schedules=pd.read_csv(url)
+                validate_completed_weeks(schedules,2025,TRAIN)
+                validate_completed_weeks(schedules,2026,TEST)
+                print(f"Schedule source: {url}",flush=True)
+                return schedules,url
+            except (OSError,ValueError,pd.errors.ParserError) as exc:
+                errors.append(f"{url}: {exc}")
+                if attempt<2: time.sleep(2*(attempt+1))
+    raise RuntimeError("No verified completed nflverse schedule: "+"; ".join(errors))
+
+
 def run(history,schedules,snaps,n_sims=400):
+    validate_completed_weeks(schedules,2025,TRAIN)
+    validate_completed_weeks(schedules,2026,TEST)
     def period(season,weeks):
         data={}; issues={}; stats={}; ceiling={}
         for name,(context,defense,style,tail) in ARMS.items():
@@ -115,7 +148,10 @@ def main():
     p.add_argument("--out-dir",default="nfl_qb_ceiling_ab")
     a=p.parse_args()
     if not 100<=a.n_sims<=10000: p.error("n-sims must be 100..10000")
-    report,pairs,stats,ceilings=run(fetch_weekly([2024,2025,2026]),pd.read_csv(GAMES_SOURCE),fetch_snap_counts([2025,2026]),a.n_sims)
+    schedules,schedule_source=load_schedule()
+    report,pairs,stats,ceilings=run(fetch_weekly([2024,2025,2026]),schedules,fetch_snap_counts([2025,2026]),a.n_sims)
+    report["schedule_source"]=schedule_source
+    report["evaluation_period_note"]="Removed unplayed 2026 W13; retained all four originally specified completed weeks. No replacement period or threshold tuning."
     dest=Path(a.out_dir);dest.mkdir(parents=True,exist_ok=True)
     (dest/"results.json").write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
     for k,v in pairs.items():
