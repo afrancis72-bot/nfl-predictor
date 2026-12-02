@@ -282,7 +282,9 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                              joint_target_profiles=None,joint_target_strength=0.,
                              joint_target_season=None,joint_target_week=None,
                              empirical_world_mode='off',empirical_world_profile=None,
-                             empirical_world_season=None,empirical_world_week=None):
+                             empirical_world_season=None,empirical_world_week=None,
+                             player_distribution_mode='off',player_distribution_profile=None,
+                             player_distribution_season=None,player_distribution_week=None):
     """Return (sim_players, dk_points, stat_draws).
 
     rates is the pregame player baseline produced by props_data.make_rates().
@@ -290,6 +292,17 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
     attempts and score +1 for the opposing DST. Turnovers, TDs and points allowed
     are also shared between offense and DST.
     """
+    if player_distribution_mode not in ('off','workload','conversion','both'):
+        raise ValueError("Unknown player distribution mode")
+    if player_distribution_mode!='off':
+        from ai2_nfl_player_distributions import validate_profile,team_profile,scenario_shares,conversion_weights,key
+        if player_distribution_season is None or player_distribution_week is None:
+            raise ValueError("Player distributions require dated pregame evidence")
+        validate_profile(player_distribution_profile,player_distribution_season,player_distribution_week)
+        if draft_personnel or ceiling_experiment or joint_target_strength or wr_role_strength or role_share_concentration is not None or redzone_strength or receiving_td_weight or empirical_world_mode!='off' or possession_strength:
+            raise ValueError("Player distribution experiment cannot stack other allocation or game-world interventions")
+    elif player_distribution_profile is not None:
+        raise ValueError("Player distribution evidence supplied while experiment disabled")
     from ai2_nfl_empirical_worlds import MODES,sample_world_residuals,bounded_count
     if empirical_world_mode not in MODES:
         raise ValueError("Unknown empirical football world mode")
@@ -955,19 +968,39 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                 'other_carry_allocation_budget_pg':float(carry_other)}
 
             tprob=np.append(np.maximum(target_rates,0),leftover); tprob=tprob/tprob.sum()
+            if player_distribution_mode!='off':
+                individual_data=team_profile(player_distribution_profile,team)
+                individual_keys=[key(p['Name'],p['Position']) for _,p in skill.iterrows()]
+                individual_rng=np.random.default_rng(int.from_bytes(hashlib.sha256(
+                    f"{seed}|{game}|{team}|individual-distributions".encode()).digest()[:8],"little"))
+                individual_audit={'mode':player_distribution_mode,'source':player_distribution_profile['source'],
+                    'historical_team_games':len(individual_data['games']),'production_enabled':False}
+                stat_draws[f'__PLAYER_DISTRIBUTION__|{team}']=individual_audit
             if draft_personnel and len(skill):
                 question=skill.get("dk_status",pd.Series("",index=skill.index)).astype(str).str.upper().isin(["Q","QUESTIONABLE"]).tolist()
                 masks=availability_masks(question,ns,rng)
                 targ=scenario_allocation(rng,attempts,tprob,masks,_multinomial_rows,target_concentration)
             else:
                 masks=np.ones((ns,len(skill)),dtype=bool)
-                targ=_multinomial_rows(rng,attempts,tprob,concentration=target_concentration)
+                if player_distribution_mode in ('workload','both'):
+                    scenario_t,tdiag=scenario_shares(tprob,attempts,individual_keys,individual_data,'receiving',individual_rng)
+                    individual_audit['receiving_workload']=tdiag
+                    targ=np.asarray([rng.multinomial(int(n),p) for n,p in zip(attempts,scenario_t)],dtype=np.int16)
+                else:
+                    targ=_multinomial_rows(rng,attempts,tprob,concentration=target_concentration)
             # Carry allocation includes QB and an unmodeled bucket.
             qb_carry=_safe(qr.get('carries_pg') if qr is not None else np.nan,3.0)
             cbase=np.append(np.maximum(carry_rates,0),[max(qb_carry,0),carry_other])
             cprob=cbase/cbase.sum()
-            carr=(scenario_allocation(rng,rushes,cprob,masks,_multinomial_rows,carry_concentration)
-                  if draft_personnel and len(skill) else _multinomial_rows(rng,rushes,cprob,concentration=carry_concentration))
+            if player_distribution_mode!='off':
+                individual_rush_keys=individual_keys+[key(qname,'QB')]
+            if player_distribution_mode in ('workload','both'):
+                scenario_c,cdiag=scenario_shares(cprob,rushes,individual_rush_keys,individual_data,'rushing',individual_rng)
+                individual_audit['rushing_workload']=cdiag
+                carr=np.asarray([rng.multinomial(int(n),p) for n,p in zip(rushes,scenario_c)],dtype=np.int16)
+            else:
+                carr=(scenario_allocation(rng,rushes,cprob,masks,_multinomial_rows,carry_concentration)
+                      if draft_personnel and len(skill) else _multinomial_rows(rng,rushes,cprob,concentration=carry_concentration))
             oth_carries=carr[:,-1].copy()
 
             personnel_y=np.ones(ns); personnel_td=np.ones(ns)
@@ -1262,6 +1295,11 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
             qb_rush_noise=4.5 if ceiling_experiment and qb_style=='mobile' else 2.2
             if ceiling_experiment:
                 stat_draws['__CEILING_EXPERIMENT__']['teams'].append({'team':team,'qb':qname,'style':qb_style,'mean_carries':float(qb_carries.mean()),'qb_rushing_yard_noise':qb_rush_noise,'qb_td_prior_rate':qb_prior_rate,'empirical_prior_applied':bool(qb_style_prior)})
+            if player_distribution_mode in ('conversion','both'):
+                individual_rec_td,rec_audit=conversion_weights(individual_keys,individual_data,player_distribution_profile,'receiving')
+                individual_rush_td,rush_audit=conversion_weights(individual_rush_keys,individual_data,player_distribution_profile,'rushing')
+                individual_audit['receiving_conversion']=rec_audit
+                individual_audit['rushing_conversion']=rush_audit
             for si in range(ns):
                 if pass_td[si]:
                     # Target share alone can assign a receiving TD to a player
@@ -1269,6 +1307,8 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                     # Use actual catches as capacity and scoring opportunity.
                     catches=rec_counts[si]
                     weights=np.asarray(catches,dtype=float)+.05*(catches>0)
+                    if player_distribution_mode in ('conversion','both'):
+                        weights*=individual_rec_td
                     if redzone_strength:
                         weights*=redzone_receiving
                     if receiving_td_multiplier is not None:
@@ -1294,7 +1334,10 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                     qb_hist_tds=qb_td_pg*qb_games
                     qb_smoothed_rate=(qb_hist_tds+30.*qb_prior_rate)/(qb_hist_carries+30.)
                     qb_factor=float(np.clip(qb_smoothed_rate/.065,.35,2.5 if ceiling_experiment and qb_style_prior else 1.6))
-                    rush_weights*=np.append(skill_factors,[qb_factor, .75])
+                    if player_distribution_mode in ('conversion','both'):
+                        rush_weights*=individual_rush_td
+                    else:
+                        rush_weights*=np.append(skill_factors,[qb_factor, .75])
                     if redzone_strength:
                         rush_weights*=redzone_rushing
                     # Only runners with carries in this simulation may score.
