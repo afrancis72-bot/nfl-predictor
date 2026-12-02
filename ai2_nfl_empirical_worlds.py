@@ -102,3 +102,34 @@ def bounded_count(rng,residual,mean,upper,lower=0):
         else: right=middle
     x=np.clip(r+(left+right)/2.,lo,hi)
     return np.minimum(hi,np.floor(x).astype(int)+(rng.random(len(r))<x-np.floor(x))).astype(np.int32)
+
+
+def audit_game_world(away,home,season,week,observations,stat_draws,model):
+    """Grade only observed box-score events AFTER a game's simulation."""
+    from ai2_nfl_pbp_drives import engine_team
+    rows=[]
+    for team in (away,home):
+        label=engine_team(team)
+        g=observations[observations.recent_team.map(canonical_team).eq(team)]
+        q=g[g.position.astype(str).str.upper().eq("QB")]
+        def total(frame,field):
+            v=pd.to_numeric(frame[field],errors="coerce")
+            return float(v.sum()) if len(v) and v.notna().any() else None
+        attempts=total(q,"attempts"); sacks=total(q,"sacks_suffered"); carries=total(g,"carries")
+        ptd=total(q,"passing_tds"); rtd=total(g,"rushing_tds")
+        p=stat_draws[f"__TEAM_PLAYS__|{label}"]; s=stat_draws[f"__TEAM_SCORING__|{label}"]
+        for stat,actual,draws in (
+            ("plays",attempts+sacks+carries if None not in (attempts,sacks,carries) else None,p["simulated_plays"]),
+            ("dropbacks",attempts+sacks if None not in (attempts,sacks) else None,p["simulated_dropbacks"]),
+            ("pass_attempts",attempts,p["simulated_pass_attempts"]),
+            ("rush_attempts",carries,p["simulated_rushes"]),
+            ("passing_tds",ptd,s["simulated_pass_tds"]),
+            ("rushing_tds",rtd,s["simulated_rush_tds"]),
+            ("offensive_tds",ptd+rtd if None not in (ptd,rtd) else None,s["simulated_offensive_tds"])):
+            a=np.asarray(draws,float)
+            if a.ndim!=1 or not np.isfinite(a).all(): raise ValueError("Invalid team event draws")
+            rows.append(dict(season=int(season),week=int(week),game=f"{away}@{home}",
+                team=team,model=model,stat=stat,actual=actual,predicted_mean=float(a.mean()),
+                predicted_sd=float(a.std()),predicted_p10=float(np.percentile(a,10)),
+                predicted_p90=float(np.percentile(a,90))))
+    return rows
