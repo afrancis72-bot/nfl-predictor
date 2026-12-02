@@ -799,7 +799,7 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
             dropbacks=rng.binomial(team_plays,pass_fraction_scenario)
             dropbacks=np.maximum(0,dropbacks)
             if empirical_world_mode in ('volume','both'):
-                team_plays=bounded_count(empirical_rng,empirical_residuals[:,ti,0],expected_plays,100,35)
+                team_plays=bounded_count(empirical_rng,empirical_residuals[:,ti,0],expected_plays,90,40)
                 dropbacks=bounded_count(empirical_rng,empirical_residuals[:,ti,1],
                     expected_dropbacks,team_plays)
             if possession_world is not None:
