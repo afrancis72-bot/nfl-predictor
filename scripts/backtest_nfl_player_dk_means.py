@@ -99,7 +99,8 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
              redzone_strength=0.,stat_audit_rows=None,
              audit_model_name="neutral",wr_role_rows=None,
              team_target_rows=None,role_defense_strength=0.,
-             use_context_rates=False,context_audit_rows=None):
+             use_context_rates=False,context_audit_rows=None,
+             qb_style_defense=False,ceiling_experiment=False,ceiling_audit_rows=None):
     h=clean_weekly(weekly)
     results=[]
     failures=[]
@@ -112,8 +113,15 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
             defensive_allowance(weekly,season,week),season,week) if defense_weight else {}
         components=(defense_component_profiles(weekly,season,week)
                     if component_strength else None)
-        defensive_roles=(role_channel_profiles(weekly,season,week)[0]
+        defensive_roles=(role_channel_profiles(weekly,season,week,qb_style=True)[0] if qb_style_defense and role_defense_strength else
+                         role_channel_profiles(weekly,season,week)[0]
                          if role_defense_strength else None)
+        ceiling_options={}
+        if ceiling_experiment:
+            from ai2_nfl_qb_style import qb_td_priors
+            ceiling_options=dict(ceiling_experiment=True,qb_td_style_priors=qb_td_priors(weekly,season,week))
+            if not ceiling_options["qb_td_style_priors"]:
+                raise ValueError(f"No adequately sampled QB rushing TD priors for {season} W{week}")
         game_matchups=(team_defense_game_profiles(weekly,season,week)
                        if game_matchup_strength else None)
         possession_prior=(pregame_possession_profiles(
@@ -181,7 +189,7 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                 scoring_rates,_role_ledger=apply_role_defense_to_rates(
                     scoring_rates,rank_report,defensive_roles,
                     season=season,week=week,
-                    strength=role_defense_strength)
+                    strength=role_defense_strength,**({'qb_style':True} if qb_style_defense else {}))
             role_ranks=role_groups=None
             if wr_role_rows is not None or team_target_rows is not None:
                 # Rank WR1/2/3 exclusively from prior-week rate observations
@@ -213,10 +221,13 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                     redzone_profiles=redzone_prior,
                     redzone_strength=redzone_strength,
                     redzone_target_season=season,
-                    redzone_target_week=week)
+                    redzone_target_week=week,**ceiling_options)
             except (KeyError,ValueError,TypeError,IndexError) as e:
                 failures.append(f"{season} W{week} {away}@{home}: {str(e)[:150]}")
                 continue
+            if ceiling_audit_rows is not None:
+                for row in stat_draws.get("__CEILING_EXPERIMENT__",{}).get("teams",[]):
+                    ceiling_audit_rows.append(dict(row,season=season,week=week,game=f"{away}@{home}"))
             observations=h[(h["season"].eq(season))&
                            (h["week"].eq(week))&
                            h["recent_team"].map(canonical_team).isin((away,home))].copy()
