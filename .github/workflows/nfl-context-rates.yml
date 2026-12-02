@@ -1,5 +1,7 @@
 name: NFL contextual pregame regression
 on:
+  push:
+    branches: [fix/unified-nfl-context-20261202]
   pull_request:
     branches: [feature/unified-ai2-platform]
     paths:
@@ -33,3 +35,4 @@ jobs:
           python -m unittest discover -s tests -p 'test_ai2_nfl_simulation_adapter.py' -v
           python -m unittest discover -s tests -p 'test_nfl_oneclick.py' -v
           python -m unittest discover -s tests -p 'test_nfl_bentley_release_gate.py' -v
+          python -m unittest discover -s tests -p 'test_nfl_*.py' -v
