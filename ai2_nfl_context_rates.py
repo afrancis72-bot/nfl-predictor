@@ -30,7 +30,8 @@ def schedule_context(schedule):
         severe=bool(roof in {"outdoors","open"} and np.isfinite(wind) and wind>=20)
         for side,field in (("home","home_team"),("away","away_team")):
             k=(int(r["season"]),int(r["week"]),canonical_team(r[field]))
-            v=("neutral" if neutral else side,severe)
+            opponent=canonical_team(r["away_team" if side=="home" else "home_team"])
+            v=("neutral" if neutral else side,severe,opponent)
             if k in result: raise ValueError("Duplicate schedule team/week")
             result[k]=v
     return result
@@ -49,7 +50,7 @@ def contextual_rates(rates, history, schedule, salary_rows, season, week,
     h=included_history(history,season,week)
     h=h[h.season.eq(int(season))].copy()
     h["_key"]=[_key(r.player_name,r.recent_team,r.position) for r in h.itertuples()]
-    h["_venue"],h["_severe"]=zip(*[lookup.get((int(r.season),int(r.week),canonical_team(r.recent_team)),("unknown",False)) for r in h.itertuples()]) if len(h) else ([],[])
+    h["_venue"],h["_severe"]=zip(*[lookup.get((int(r.season),int(r.week),canonical_team(r.recent_team)),("unknown",False,""))[:2] for r in h.itertuples()]) if len(h) else ([],[])
     groups={k:g.sort_values("week") for k,g in h.groupby("_key",sort=False)}
     targets={}
     for r in salary_rows:
@@ -59,8 +60,9 @@ def contextual_rates(rates, history, schedule, salary_rows, season, week,
         a,b=map(canonical_team,game[0].split("@",1))
         venue="away" if k[1]==a else "home" if k[1]==b else "unknown"
         # Require agreement between independent schedule and DK game.
-        target=lookup.get((int(season),int(week),k[1]),("unknown",False))[0]
-        targets[k]=venue if venue==target else "unknown"
+        target,_,opponent=lookup.get((int(season),int(week),k[1]),("unknown",False,""))
+        expected_opponent=b if venue=="away" else a if venue=="home" else ""
+        targets[k]=venue if venue==target and opponent==expected_opponent else "unknown"
     out=rates.copy()
     ledger=[]
     for i,r in rates.iterrows():
@@ -101,9 +103,14 @@ def contextual_rates(rates, history, schedule, salary_rows, season, week,
                 severe_wind_games=int(z["_severe"].sum()),raw_rate=baseline,
                 season_rate=season_mean,venue_rate=venue_mean if n else None,
                 venue_factor=factor,adjusted_rate=adjusted,source="nflverse pregame player and schedule context"))
-    # Physical rate consistency. Make this explicit in the exported audit.
-    if {"completions_pg","pass_attempts_pg"}.issubset(out):
-        out["completions_pg"]=np.minimum(out["completions_pg"],out["pass_attempts_pg"])
-    if {"receptions_pg","targets_pg"}.issubset(out):
-        out["receptions_pg"]=np.minimum(out["receptions_pg"],out["targets_pg"])
+    # Preserve unadjusted rows; report actual final rates after consistency caps.
+    touched={_key(z["player"],z["team"],z["position"]) for z in ledger}
+    for i,r in out.iterrows():
+        if _key(r["player"],r["team"],r["position"]) not in touched: continue
+        for numerator,denominator in (("completions_pg","pass_attempts_pg"),("receptions_pg","targets_pg")):
+            if numerator in out and denominator in out and pd.notna(r[numerator]) and pd.notna(r[denominator]):
+                out.at[i,numerator]=min(r[numerator],r[denominator])
+    final={_key(r["player"],r["team"],r["position"]):r for _,r in out.iterrows()}
+    for z in ledger:
+        z["adjusted_rate"]=float(final[_key(z["player"],z["team"],z["position"])][z["stat"]])
     return out,ledger
