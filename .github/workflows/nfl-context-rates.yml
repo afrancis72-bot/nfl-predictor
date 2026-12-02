@@ -7,6 +7,10 @@ on:
     paths:
       - 'ai2_nfl_context_rates.py'
       - 'ai2_nfl_qb_style.py'
+      - 'ai2_nfl_joint_target_share.py'
+      - 'ai2_nfl_wr_role_audit.py'
+      - 'tests/test_nfl_joint_target_share.py'
+      - 'scripts/backtest_nfl_joint_target_share.py'
       - 'dfs_stats_engine.py'
       - 'tests/test_nfl_qb_ceiling.py'
       - 'scripts/backtest_nfl_qb_ceiling.py'
@@ -37,6 +41,7 @@ jobs:
         run: |
           python -m unittest discover -s tests -p 'test_nfl_context_rates.py' -v
           python -m unittest discover -s tests -p 'test_nfl_qb_ceiling.py' -v
+          python -m unittest discover -s tests -p 'test_nfl_joint_target_share.py' -v
           python -m unittest discover -s tests -p 'test_nfl_opponent_relative.py' -v
           python -m unittest discover -s tests -p 'test_nfl_role_defense_stat_engine.py' -v
           python -m unittest discover -s tests -p 'test_ai2_nfl_simulation_adapter.py' -v
@@ -88,6 +93,29 @@ jobs:
         with:
           name: nfl-qb-ceiling-retrospective
           path: nfl_qb_ceiling_ab/
+          if-no-files-found: warn
+  joint-target-retrospective:
+    needs: context
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy pandas scipy requests beautifulsoup4 pyarrow fsspec scikit-learn
+      - name: Compile team passing and receiver target experiments
+        run: python -m py_compile ai2_nfl_joint_target_share.py ai2_nfl_wr_role_audit.py dfs_stats_engine.py scripts/backtest_nfl_player_dk_means.py scripts/backtest_nfl_joint_target_share.py
+      - name: Paired receiver target and passing-volume replay
+        env:
+          PYTHONPATH: .
+        run: python -u -m scripts.backtest_nfl_joint_target_share --n-sims 400 --out-dir nfl_joint_target_ab
+      - name: Publish role, team accounting and paired stat forecasts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nfl-joint-target-retrospective
+          path: nfl_joint_target_ab/
           if-no-files-found: warn
 # Trigger regression validation
 # Trigger historical backtest
