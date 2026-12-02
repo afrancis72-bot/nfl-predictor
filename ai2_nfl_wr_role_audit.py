@@ -161,6 +161,14 @@ def team_other_row(*, team, opponent,season,week,game,
         total+=arr
     if not (total>0).any():
         raise ValueError("No simulator team targets")
+    # Attempt-aligned accounting: compare OTHER to all actual attempts not
+    # assigned to a modeled RB/WR/TE (including unattributed attempts).
+    # Do not count missing data as a zero-target observation.
+    qbs=observations[observations["recent_team"].map(canonical_team).eq(team)&observations["position"].astype(str).str.upper().eq("QB")]
+    attempts=pd.to_numeric(qbs.get("attempts",pd.Series(dtype=float)),errors="coerce")
+    actual_passes=float(attempts.sum()) if len(attempts) and attempts.notna().all() else None
+    aligned=actual_passes is not None and actual_passes>0 and actual_total<=actual_passes and played["targets"].notna().all()
+    share_diag=stat_draws.get(f"__JOINT_TARGET_ALLOCATION__|{label}",{})
     modeled_receivers=(
         model_skill["Position"].eq("WR").sum()
     )
@@ -188,6 +196,16 @@ def team_other_row(*, team, opponent,season,week,game,
         "unmodeled_history_target_budget_pg":float(
             diag["unmodeled_teammate_target_budget_pg"]),
         "model_source":str(diag.get("out_context_method","")),
+        "actual_team_pass_attempts":actual_passes,
+        "actual_other_attempts_aligned":float(actual_passes-modeled_truth) if aligned else None,
+        "actual_unattributed_attempts":float(actual_passes-actual_total) if aligned else None,
+        "simulated_modeled_targets_mean":float((total-other_draw).mean()),
+        "attempt_aligned_comparison_valid":bool(aligned),
+        "joint_target_status":str(share_diag.get("status","disabled")),
+        "joint_target_before_other_share":share_diag.get("before_other_share"),
+        "joint_target_after_other_share":share_diag.get("after_other_share"),
+        "joint_target_observed_omitted_share":share_diag.get("measured_omitted_share"),
+        "joint_target_observed_unattributed_share":share_diag.get("measured_unattributed_share"),
     }
 
 
