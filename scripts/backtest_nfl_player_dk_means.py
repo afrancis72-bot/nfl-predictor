@@ -100,7 +100,8 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
              audit_model_name="neutral",wr_role_rows=None,
              team_target_rows=None,role_defense_strength=0.,
              use_context_rates=False,context_audit_rows=None,
-             qb_style_defense=False,ceiling_experiment=False,ceiling_audit_rows=None):
+             qb_style_defense=False,ceiling_experiment=False,ceiling_audit_rows=None,
+             joint_target_strength=0.,team_pass_env_weight=.5):
     h=clean_weekly(weekly)
     results=[]
     failures=[]
@@ -116,6 +117,10 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
         defensive_roles=(role_channel_profiles(weekly,season,week,qb_style=True)[0] if qb_style_defense and role_defense_strength else
                          role_channel_profiles(weekly,season,week)[0]
                          if role_defense_strength else None)
+        target_options={}
+        if joint_target_strength:
+            from ai2_nfl_joint_target_share import pregame_target_profiles
+            target_options=dict(joint_target_strength=joint_target_strength,joint_target_profiles=pregame_target_profiles(weekly,season,week),joint_target_season=season,joint_target_week=week)
         ceiling_options={}
         if ceiling_experiment:
             from ai2_nfl_qb_style import qb_td_priors
@@ -221,7 +226,7 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                     redzone_profiles=redzone_prior,
                     redzone_strength=redzone_strength,
                     redzone_target_season=season,
-                    redzone_target_week=week,**ceiling_options)
+                    redzone_target_week=week,team_pass_env_weight=team_pass_env_weight,**ceiling_options,**target_options)
             except (KeyError,ValueError,TypeError,IndexError) as e:
                 failures.append(f"{season} W{week} {away}@{home}: {str(e)[:150]}")
                 continue
@@ -243,6 +248,7 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                         season=season,week=week,game=f"{away}@{home}",
                         pool=pool,observations=observations,stat_draws=stat_draws,
                         history_ranked=role_groups.get(team,[])))
+                    team_target_rows[-1]['model']=audit_model_name
             rate_lookup={
                 (_norm_name(r["player"]),canonical_team(r["team"]),
                  str(r["position"]).upper()):r
