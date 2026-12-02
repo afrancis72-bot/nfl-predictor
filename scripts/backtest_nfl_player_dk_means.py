@@ -98,7 +98,8 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
              possession_strength=0.,redzone_pbp=None,
              redzone_strength=0.,stat_audit_rows=None,
              audit_model_name="neutral",wr_role_rows=None,
-             team_target_rows=None,role_defense_strength=0.):
+             team_target_rows=None,role_defense_strength=0.,
+             use_context_rates=False,context_audit_rows=None):
     h=clean_weekly(weekly)
     results=[]
     failures=[]
@@ -132,6 +133,29 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
         week_games=week_games.sort_values("game_id")
         if games_per_week is not None:
             week_games=week_games.head(games_per_week)
+        contextual=rates
+        if use_context_rates:
+            from ai2_nfl_context_rates import contextual_rates
+            games_by_team={}
+            for match in week_games.to_dict("records"):
+                away,home=canonical_team(match["away_team"]),canonical_team(match["home_team"])
+                for team in (away,home):
+                    games_by_team[team]=f"{away}@{home}"
+            # Use the entire pregame observed player-rate universe for context,
+            # not the subset that will eventually have an actual box score.
+            context_rows=[{"Name":z["player"],"TeamAbbrev":canonical_team(z["team"]),
+                           "Position":z["position"],
+                           "Game Info":games_by_team[canonical_team(z["team"])]}
+                          for z in rates.to_dict("records")
+                          if canonical_team(z["team"]) in games_by_team]
+            eligible_schedule=schedules.loc[(schedules["season"].eq(season)) &
+                                             schedules["week"].le(week)].copy()
+            contextual,context_ledger=contextual_rates(
+                rates,weekly,eligible_schedule,context_rows,season,week)
+            if not context_ledger:
+                raise ValueError(f"Missing pregame contextual evidence for {season} W{week}")
+            if context_audit_rows is not None:
+                context_audit_rows.extend(dict(z,season=season,week=week) for z in context_ledger)
         for _,match in week_games.iterrows():
             away,home=canonical_team(match["away_team"]),canonical_team(match["home_team"])
             pool=pregame_game_pool(rates,away,home,season,week)
@@ -141,7 +165,7 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
             # The defensive role intervention uses only published PRE-kickoff
             # player stat history and PREgame teammate rank. The target week's
             # actual result enters grading only after forecast simulation.
-            scoring_rates=rates
+            scoring_rates=contextual
             if role_defense_strength:
                 rank_rows=[]
                 for item in pool.to_dict("records"):
@@ -155,7 +179,7 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                 rank_report=slate_role_report(
                     rank_rows,weekly,season,week,pd.DataFrame())
                 scoring_rates,_role_ledger=apply_role_defense_to_rates(
-                    rates,rank_report,defensive_roles,
+                    scoring_rates,rank_report,defensive_roles,
                     season=season,week=week,
                     strength=role_defense_strength)
             role_ranks=role_groups=None
