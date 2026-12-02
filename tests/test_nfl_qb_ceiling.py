@@ -27,8 +27,16 @@ class QBCeilingTests(unittest.TestCase):
         pd.testing.assert_frame_equal(p,q)
         lookup=validated_role_lookup(p,season=2025,week=11,strength=.5,qb_style=True)
         self.assertTrue(any(k[1]=="QB1_mobile" for k in lookup))
+        # Test the two independent rejection paths separately; pooled QB
+        # carries are also experimental and may be encountered first.
+        styled=p[p.role.eq("QB1_mobile")]
+        self.assertFalse(styled.empty)
         with self.assertRaisesRegex(ValueError,"Unknown QB workload style"):
-            validated_role_lookup(p,season=2025,week=11,strength=.5)
+            validated_role_lookup(styled,season=2025,week=11,strength=.5)
+        pooled_carries=p[p.role.eq("QB1") & p.channel.eq("carries")]
+        self.assertFalse(pooled_carries.empty)
+        with self.assertRaisesRegex(ValueError,"Unknown role stat channel"):
+            validated_role_lookup(pooled_carries,season=2025,week=11,strength=.5)
 
     def test_default_unchanged_and_experiment_is_scored(self):
         pool,rates=sim_fixture()
