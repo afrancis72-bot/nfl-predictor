@@ -101,7 +101,8 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
              team_target_rows=None,role_defense_strength=0.,
              use_context_rates=False,context_audit_rows=None,
              qb_style_defense=False,ceiling_experiment=False,ceiling_audit_rows=None,
-             joint_target_strength=0.,team_pass_env_weight=.5):
+             joint_target_strength=0.,team_pass_env_weight=.5,
+             sunday_only=True,game_coverage_rows=None):
     h=clean_weekly(weekly)
     results=[]
     failures=[]
@@ -141,7 +142,7 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
             schedules["game_type"].astype(str).eq("REG")&
             schedules["home_score"].notna()&schedules["away_score"].notna()
         ].copy()
-        if "weekday" in week_games:
+        if sunday_only and "weekday" in week_games:
             week_games=week_games[week_games["weekday"].eq("Sunday")].copy()
         week_games=week_games.sort_values("game_id")
         if games_per_week is not None:
@@ -249,6 +250,7 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                         pool=pool,observations=observations,stat_draws=stat_draws,
                         history_ranked=role_groups.get(team,[])))
                     team_target_rows[-1]['model']=audit_model_name
+            result_start=len(results)
             rate_lookup={
                 (_norm_name(r["player"]),canonical_team(r["team"]),
                  str(r["position"]).upper()):r
@@ -310,6 +312,17 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                     "simulated_p10_dk":float(np.percentile(scores,10)),
                     "simulated_p90_dk":float(np.percentile(scores,90))
                 })
+            if game_coverage_rows is not None:
+                for pos in ("QB","RB","WR","TE"):
+                    modeled=pool[pool.Position.eq(pos)]
+                    observed=observations[observations.position.astype(str).str.upper().eq(pos)]
+                    modeled_keys={(_norm_name(z["Name"]),canonical_team(z["TeamAbbrev"])) for z in modeled.to_dict("records")}
+                    observed_keys={(_norm_name(z["player_name"]),canonical_team(z["recent_team"])) for z in observed.to_dict("records")}
+                    game_coverage_rows.append({"season":int(season),"week":int(week),"game":f"{away}@{home}","position":pos,
+                        "modeled_players":len(modeled_keys),"observed_players":len(observed_keys),
+                        "modeled_without_observed_row":len(modeled_keys-observed_keys),
+                        "observed_not_in_pregame_pool":len(observed_keys-modeled_keys),
+                        "graded_player_games":sum(z["position"]==pos for z in results[result_start:])})
     return pd.DataFrame(results),failures
 
 
