@@ -27,6 +27,13 @@ YEARS=DEVELOP+REFERENCE+CONFIRM
 POSITIONS=("QB","RB","WR","TE")
 # Import the already specified variants; no tuning in the confirmation years.
 WORLDS=400
+GAME_WORLD_ARMS={"neutral":(False,.5,0.),"volume":(False,.5,0.),"scoring":(False,.5,0.),"both":(False,.5,0.),"both_team_prior":(False,1.,0.)}
+GAME_WORLD_MODES={"neutral":"off","volume":"volume","scoring":"scoring","both":"both","both_team_prior":"both"}
+
+def family_arms(family):
+    if family=="original": return ARMS
+    if family=="game-worlds": return GAME_WORLD_ARMS
+    raise ValueError("Unknown benchmark family")
 KEYS=["season","week","game","player","team","position"]
 
 def weeks_for(year):
@@ -92,11 +99,13 @@ def summarize_coverage(frame):
             "observed_not_in_pregame_pool","graded_player_games"]
     return {str(p):{k:int(g[k].sum()) for k in fields} for p,g in frame.groupby("position")}
 
-def run_year(history,schedules,snaps,year,n_sims=WORLDS):
+def run_year(history,schedules,snaps,year,n_sims=WORLDS,*,family="original"):
+    arms=family_arms(family)
     completed,canceled=frozen_games(schedules,year)
     results={}; details={}; artifacts={}
-    for label,(context,volume,share) in ARMS.items():
-        stats=[]; coverage=[]; team=[]; wr=[]; context_coverage=[]
+    for label,(context,volume,share) in arms.items():
+        stats=[]; coverage=[]; team=[]; wr=[]; context_coverage=[]; game_world=[]
+        world_mode=GAME_WORLD_MODES[label] if family=="game-worlds" else "off"
         rows,issues=evaluate(history,schedules,snaps,year,weeks_for(year),
             games_per_week=None,sunday_only=False,n_sims=n_sims,
             use_context_rates=context,role_defense_strength=.5 if context else 0.,
@@ -104,7 +113,8 @@ def run_year(history,schedules,snaps,year,n_sims=WORLDS):
             qb_style_defense=context,ceiling_experiment=context,
             joint_target_strength=share,team_pass_env_weight=volume,
             stat_audit_rows=stats,game_coverage_rows=coverage,
-            team_target_rows=team,wr_role_rows=wr,audit_model_name=label)
+            team_target_rows=team,wr_role_rows=wr,audit_model_name=label,
+            empirical_world_mode=world_mode,game_world_rows=game_world if family=="game-worlds" else None)
         if rows.empty or not stats or not coverage or not team: raise ValueError(f"No {year} {label} evidence: {issues[:5]}")
         if rows.duplicated(KEYS).any(): raise ValueError("Duplicate player games")
         cov=pd.DataFrame(coverage); teams=pd.DataFrame(team); s=pd.DataFrame(stats)
@@ -126,25 +136,31 @@ def run_year(history,schedules,snaps,year,n_sims=WORLDS):
              "scheduled_completed_games":len(completed),"simulated_games":n_games}
         for k,f in (("scores",rows),("stats",s),("coverage",cov),("team",teams),("wr",pd.DataFrame(wr))):
             artifacts[f"{label}_{k}"]=f
+        if family=="game-worlds":
+            gf=pd.DataFrame(game_world)
+            if gf.empty or len(gf)!=n_games*2*7: raise ValueError("Incomplete game-world audit")
+            artifacts[f"{label}_game_world"]=gf
+            details[label]["game_world_audit"]=[{"stat":str(stat),"n":len(g),"actual_mean":float(g.actual.mean()),"forecast_mean":float(g.predicted_mean.mean()),"forecast_sd_mean":float(g.predicted_sd.mean()),"mae":float((g.actual-g.predicted_mean).abs().mean()),"p90_coverage":100*float(g.actual.le(g.predicted_p90).mean())} for stat,g in gf.dropna(subset=["actual"]).groupby("stat")]
         print(f"{year} {label}: {n_games}/{len(completed)} games, {len(rows)} matched players, {len(issues)} skipped",flush=True)
     for label,rows in results.items():
         details[label]["vs_neutral"],_=score(results["neutral"],rows)
-        details[label]["vs_previous"],_=score(results["previous"],rows)
+        if "previous" in results: details[label]["vs_previous"],_=score(results["previous"],rows)
         # The exact graded population must not shift across candidates.
         for field in ("coverage","scheduled_completed_games","simulated_games"):
             if details[label][field]!=details["neutral"][field]: raise ValueError(f"Different {field} for {label}")
     return {"year":year,"weeks":weeks_for(year),"n_sims":n_sims,
-            "arms":{k:list(v) for k,v in ARMS.items()},"canceled_games":canceled,
+            "family":family,"arms":{k:list(v) for k,v in arms.items()},"world_modes":GAME_WORLD_MODES if family=="game-worlds" else {},"canceled_games":canceled,
             "models":details,"production_gate":"LOCKED"},artifacts
 
-def load_year(root,year):
+def load_year(root,year,*,family="original"):
+    arms=family_arms(family)
     path=Path(root)/f"nfl-multiyear-{year}"
     report=json.loads((path/"results.json").read_text())
     if report["year"]!=year or report["weeks"]!=weeks_for(year):
         raise ValueError("Wrong historical period")
-    if report["arms"]!={k:list(v) for k,v in ARMS.items()}:
+    if report.get("family","original")!=family or report["arms"]!={k:list(v) for k,v in arms.items()} or report.get("world_modes",{})!=(GAME_WORLD_MODES if family=="game-worlds" else {}):
         raise ValueError("Changed candidate configuration")
-    frames={k:pd.read_csv(path/f"{k}_scores.csv") for k in ARMS}
+    frames={k:pd.read_csv(path/f"{k}_scores.csv") for k in arms}
     for k,frame in frames.items():
         if not frame.season.eq(year).all() or frame.duplicated(KEYS).any(): raise ValueError("Invalid year score cohort")
         if len(frame)!=report["models"][k]["vs_simple_history"]["n"]: raise ValueError("Score manifest mismatch")
@@ -153,13 +169,14 @@ def load_year(root,year):
 def pooled(frames,years,arm):
     return pd.concat([frames[y][arm] for y in years],ignore_index=True)
 
-def select_candidate(frames):
+def select_candidate(frames,*,family="original"):
+    arms=family_arms(family)
     # Selection uses development years only, not 2024–26. Avoid choosing a
     # smaller MAE at the expense of a serious positional regression.
     base=pooled(frames,DEVELOP,"neutral")
     qualified=[]
     training={}
-    for arm in ARMS:
+    for arm in arms:
         result,_=score(base,pooled(frames,DEVELOP,arm))
         training[arm]=result
         o=result["overall"]; pos=result["position"]
@@ -169,12 +186,12 @@ def select_candidate(frames):
     chosen=min(qualified,key=lambda a:training[a]["overall"]["matchup_simulator_mae"]) if qualified else "neutral"
     return chosen,training
 
-def aggregate(root):
+def aggregate(root,*,family="original"):
     reports={}; frames={}
-    for year in YEARS: reports[year],frames[year]=load_year(root,year)
+    for year in YEARS: reports[year],frames[year]=load_year(root,year,family=family)
     signatures={(r["commit"],r["n_sims"]) for r in reports.values()}
     if len(signatures)!=1: raise ValueError("Mixed simulator commits or simulation counts")
-    chosen,training=select_candidate(frames)
+    chosen,training=select_candidate(frames,family=family)
     ref,_=score(pooled(frames,REFERENCE,"neutral"),pooled(frames,REFERENCE,chosen))
     held,paired=score(pooled(frames,CONFIRM,"neutral"),pooled(frames,CONFIRM,chosen))
     held_raw=pooled(frames,CONFIRM,chosen)
@@ -195,7 +212,7 @@ def aggregate(root):
         "all_position_mean_no_3pct_regression":all(pos[p]["matchup_mae_improvement_pct"]>=-3. for p in POSITIONS),
         "qb_wr_pinball_improved":all(pos[p]["p90_pinball_improvement_pct"]>0 for p in ("QB","WR")),
         "overall_p10_p90_interval_75_to_85":75<=o["actual_inside_p10_p90_pct"]<=85}
-    return {"commit":next(iter(signatures))[0],"development_years":list(DEVELOP),
+    return {"commit":next(iter(signatures))[0],"family":family,"development_years":list(DEVELOP),
         "reference_years":list(REFERENCE),"confirmation_years":list(CONFIRM),
         "selected_candidate":chosen,"training":training,"reference":ref,"confirmation":held,
         "confirmation_vs_simple_history":simple,"confirmation_simple_history_ci":simple_ci,
@@ -212,6 +229,7 @@ def write_json(path,value):
 
 def main():
     p=argparse.ArgumentParser()
+    p.add_argument("--family",choices=("original","game-worlds"),default="original")
     p.add_argument("--year",type=int,choices=YEARS)
     p.add_argument("--aggregate-dir")
     p.add_argument("--out-dir",required=True)
@@ -222,12 +240,12 @@ def main():
     dest=Path(a.out_dir);dest.mkdir(parents=True,exist_ok=True)
     if a.year:
         h,s,sn,manifest=load_sources(a.year)
-        report,files=run_year(h,s,sn,a.year,a.n_sims)
+        report,files=run_year(h,s,sn,a.year,a.n_sims,family=a.family)
         report["sources"]=manifest
         report["commit"]=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
         for name,frame in files.items(): frame.to_csv(dest/f"{name}.csv",index=False)
     else:
-        report,pair=aggregate(a.aggregate_dir)
+        report,pair=aggregate(a.aggregate_dir,family=a.family)
         pair.to_csv(dest/"confirmation_paired.csv",index=False)
     write_json(dest/"results.json",report)
     if a.year:
