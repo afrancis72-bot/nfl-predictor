@@ -55,6 +55,28 @@ class MultiYearTests(unittest.TestCase):
             data[year]["both"]=scores(year,4.)
         self.assertEqual(select_candidate(data)[0],"neutral")
 
+    def test_week4_context_warmup_is_explicit_and_only_week4(self):
+        from scripts.backtest_nfl_player_dk_means import checked_context_coverage
+        schedule=pd.DataFrame([dict(season=2025,week=w,home_team="AAA",
+            away_team="BBB",game_type="REG") for w in range(1,6)])
+        players=[{"TeamAbbrev":"AAA"},{"TeamAbbrev":"BBB"}]
+        status=checked_context_coverage([],schedule,players,2025,4,
+                                        allow_week4_warmup=True)
+        self.assertEqual(status["status"],"neutral_insufficient_current_season_games")
+        self.assertEqual(status["stat_rows"],0)
+        with self.assertRaisesRegex(ValueError,"Missing pregame contextual evidence"):
+            checked_context_coverage([],schedule,players,2025,4)
+        with self.assertRaisesRegex(ValueError,"Missing pregame contextual evidence"):
+            checked_context_coverage([],schedule,players,2025,5,allow_week4_warmup=True)
+        with self.assertRaisesRegex(ValueError,"Missing schedule evidence"):
+            checked_context_coverage([],schedule[schedule.week.ne(2)],players,
+                                     2025,4,allow_week4_warmup=True)
+        with self.assertRaisesRegex(ValueError,"Missing schedule evidence"):
+            checked_context_coverage([],schedule,[{"TeamAbbrev":"CCC"}],
+                                     2025,4,allow_week4_warmup=True)
+        self.assertEqual(checked_context_coverage([{}],schedule,players,2025,5)
+                         ["status"],"scored_context")
+
     def test_coverage_does_not_hide_omissions(self):
         frame=pd.DataFrame([dict(position="WR",modeled_players=4,observed_players=5,
             modeled_without_observed_row=1,observed_not_in_pregame_pool=2,graded_player_games=3)])
