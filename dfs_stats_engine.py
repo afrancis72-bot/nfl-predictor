@@ -277,7 +277,8 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                              football_universe_target_week=None,
                              football_availability_snapshot=None,
                              football_availability_as_of_utc=None,
-                             draft_personnel=False):
+                             draft_personnel=False,
+                             ceiling_experiment=False,qb_td_style_priors=None):
     """Return (sim_players, dk_points, stat_draws).
 
     rates is the pregame player baseline produced by props_data.make_rates().
@@ -285,6 +286,17 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
     attempts and score +1 for the opposing DST. Turnovers, TDs and points allowed
     are also shared between offense and DST.
     """
+    if not isinstance(ceiling_experiment,bool):
+        raise ValueError('Ceiling experiment flag must be boolean')
+    if qb_td_style_priors and not ceiling_experiment:
+        raise ValueError('QB style TD priors require experimental ceiling mode')
+    qb_td_style_priors=qb_td_style_priors or {}
+    from ai2_nfl_qb_style import classify_qb
+    for style,prior in qb_td_style_priors.items():
+        if style not in {'mobile','pocket'} or not .01<=float(prior['td_per_carry'])<=.20 or float(prior['carries'])<100 or int(prior['games'])<20:
+            raise ValueError('Unsupported QB rushing TD group prior')
+    target_concentration=(60. if ceiling_experiment and role_share_concentration is None else role_share_concentration)
+    carry_concentration=(90. if ceiling_experiment and role_share_concentration is None else role_share_concentration)
     out_players=out_players or []
     if draft_personnel:
         from ai2_nfl_draft_personnel import shrink_efficiency, personnel_factors, availability_masks, scenario_allocation
@@ -440,6 +452,8 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
         'changes_live_scoring':role_share_concentration is not None,
         'warning':'Not enabled in one-click NFL scoring without independent holdout validation'
     }
+    if ceiling_experiment:
+        stat_draws['__CEILING_EXPERIMENT__']={'target_concentration':target_concentration,'carry_concentration':carry_concentration,'qb_td_style_priors':qb_td_style_priors,'validated':False,'teams':[]}
     stat_draws['__BASELINE_RESOLUTION__']=baseline_report
     stat_draws['__FOOTBALL_PLAYER_UNIVERSE__']={
         'mode':('RESEARCH_FULL_PREGAME_HISTORY' if football_only_players is not None
@@ -894,16 +908,16 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
             if draft_personnel and len(skill):
                 question=skill.get("dk_status",pd.Series("",index=skill.index)).astype(str).str.upper().isin(["Q","QUESTIONABLE"]).tolist()
                 masks=availability_masks(question,ns,rng)
-                targ=scenario_allocation(rng,attempts,tprob,masks,_multinomial_rows,role_share_concentration)
+                targ=scenario_allocation(rng,attempts,tprob,masks,_multinomial_rows,target_concentration)
             else:
                 masks=np.ones((ns,len(skill)),dtype=bool)
-                targ=_multinomial_rows(rng,attempts,tprob,concentration=role_share_concentration)
+                targ=_multinomial_rows(rng,attempts,tprob,concentration=target_concentration)
             # Carry allocation includes QB and an unmodeled bucket.
             qb_carry=_safe(qr.get('carries_pg') if qr is not None else np.nan,3.0)
             cbase=np.append(np.maximum(carry_rates,0),[max(qb_carry,0),carry_other])
             cprob=cbase/cbase.sum()
-            carr=(scenario_allocation(rng,rushes,cprob,masks,_multinomial_rows,role_share_concentration)
-                  if draft_personnel and len(skill) else _multinomial_rows(rng,rushes,cprob,concentration=role_share_concentration))
+            carr=(scenario_allocation(rng,rushes,cprob,masks,_multinomial_rows,carry_concentration)
+                  if draft_personnel and len(skill) else _multinomial_rows(rng,rushes,cprob,concentration=carry_concentration))
             oth_carries=carr[:,-1].copy()
 
             personnel_y=np.ones(ns); personnel_td=np.ones(ns)
@@ -1180,6 +1194,12 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
             }
             rush_td_full=np.zeros((ns,len(skill)+2),dtype=np.int16)
             qb_carries=carr[:,-2]
+            qb_style=classify_qb(qb_carry,_safe(qr.get('rushing_yards_pg') if qr is not None else np.nan,np.nan),_safe(qr.get('games_played') if qr is not None else 0,0)) if ceiling_experiment else None
+            qb_style_prior=qb_td_style_priors.get(qb_style,{})
+            qb_prior_rate=float(qb_style_prior.get('td_per_carry',.045))
+            qb_rush_noise=4.5 if ceiling_experiment and qb_style=='mobile' else 2.2
+            if ceiling_experiment:
+                stat_draws['__CEILING_EXPERIMENT__']['teams'].append({'team':team,'qb':qname,'style':qb_style,'mean_carries':float(qb_carries.mean()),'qb_rushing_yard_noise':qb_rush_noise,'qb_td_prior_rate':qb_prior_rate,'empirical_prior_applied':bool(qb_style_prior)})
             for si in range(ns):
                 if pass_td[si]:
                     # Target share alone can assign a receiving TD to a player
@@ -1210,8 +1230,8 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                     qb_games=max(1.,_safe(qr.get('games_played') if qr is not None else 0,1))
                     qb_hist_carries=max(0.,qb_carry)*qb_games
                     qb_hist_tds=qb_td_pg*qb_games
-                    qb_smoothed_rate=(qb_hist_tds+30.*.045)/(qb_hist_carries+30.)
-                    qb_factor=float(np.clip(qb_smoothed_rate/.065,.35,1.6))
+                    qb_smoothed_rate=(qb_hist_tds+30.*qb_prior_rate)/(qb_hist_carries+30.)
+                    qb_factor=float(np.clip(qb_smoothed_rate/.065,.35,2.5 if ceiling_experiment and qb_style_prior else 1.6))
                     rush_weights*=np.append(skill_factors,[qb_factor, .75])
                     if redzone_strength:
                         rush_weights*=redzone_rushing
@@ -1295,7 +1315,7 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
             # QB DK score.
             if qidx is not None:
                 qb_carries=carr[:,-2]; qb_ypc=_safe(qr.get('rushing_yards_pg') if qr is not None else np.nan,15)/max(qb_carry,.5)
-                qb_rushyd=np.where(qb_carries>0,rng.normal(qb_carries*qb_ypc,np.sqrt(np.maximum(qb_carries,1))*2.2,ns),0.)
+                qb_rushyd=np.where(qb_carries>0,rng.normal(qb_carries*qb_ypc,np.sqrt(np.maximum(qb_carries,1))*qb_rush_noise,ns),0.)
                 dk=.04*team_rec_yd+4*pass_td-ints+.1*qb_rushyd+6*qb_rush_td+3*(team_rec_yd>=300)+3*(qb_rushyd>=100)
                 out[:,qidx]=dk.astype(np.float32)
                 stat_draws[str(qbrow['Name'])]={'pass_attempts':attempts,'completions':team_comp,'passing_yards':team_rec_yd,'passing_tds':pass_td,'interceptions':ints,'sacks_taken':sacks,'carries':qb_carries,'rushing_yards':qb_rushyd,'rushing_tds':qb_rush_td}
