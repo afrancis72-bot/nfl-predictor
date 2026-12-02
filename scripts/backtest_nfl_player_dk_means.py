@@ -91,6 +91,30 @@ def actual_partial(row,position):
     return dk_classic_points(row,position)
 
 
+def checked_context_coverage(ledger, schedules, context_rows, season, week, *,
+                             allow_week4_warmup=False):
+    """Explicit early-season neutral context, never fabricate observations.
+
+    Four current-season games are required by contextual_rates. For a
+    legitimate W4 replay, no player can yet meet that threshold. Other
+    empty ledgers remain errors; missing schedule/source is not warmup.
+    """
+    if ledger:
+        return {"season":int(season),"week":int(week),"status":"scored_context",
+                "stat_rows":len(ledger)}
+    if not allow_week4_warmup or int(week)!=4 or not context_rows:
+        raise ValueError(f"Missing pregame contextual evidence for {season} W{week}")
+    from ai2_nfl_context_rates import schedule_context
+    lookup=schedule_context(schedules)
+    historical_weeks={w for (y,w,t) in lookup if y==int(season) and 1<=w<4}
+    target_teams={canonical_team(r["TeamAbbrev"]) for r in context_rows}
+    if historical_weeks!={1,2,3} or not target_teams or any(
+        (int(season),4,t) not in lookup for t in target_teams):
+        raise ValueError(f"Missing schedule evidence for {season} W4 context warmup")
+    return {"season":int(season),"week":4,"status":"neutral_insufficient_current_season_games",
+            "stat_rows":0,"minimum_games":4,"maximum_prior_games":3}
+
+
 def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
              role_share_concentration=None,market_weight=0.,receiving_td_weight=0.,
              defense_weight=0.,other_yard_strength=0.,component_strength=0.,
@@ -102,7 +126,8 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
              use_context_rates=False,context_audit_rows=None,
              qb_style_defense=False,ceiling_experiment=False,ceiling_audit_rows=None,
              joint_target_strength=0.,team_pass_env_weight=.5,
-             sunday_only=True,game_coverage_rows=None):
+             sunday_only=True,game_coverage_rows=None,
+             allow_week4_context_warmup=False,context_coverage_rows=None):
     h=clean_weekly(weekly)
     results=[]
     failures=[]
@@ -166,8 +191,11 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                                              schedules["week"].le(week)].copy()
             contextual,context_ledger=contextual_rates(
                 rates,weekly,eligible_schedule,context_rows,season,week)
-            if not context_ledger:
-                raise ValueError(f"Missing pregame contextual evidence for {season} W{week}")
+            context_status=checked_context_coverage(
+                context_ledger,eligible_schedule,context_rows,season,week,
+                allow_week4_warmup=allow_week4_context_warmup)
+            if context_coverage_rows is not None:
+                context_coverage_rows.append(context_status)
             if context_audit_rows is not None:
                 context_audit_rows.extend(dict(z,season=season,week=week) for z in context_ledger)
         for _,match in week_games.iterrows():
