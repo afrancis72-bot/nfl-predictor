@@ -1,0 +1,87 @@
+name: NFL empirical game-world validation
+on:
+  push:
+    branches: [fix/unified-nfl-context-20261202]
+    paths:
+      - 'ai2_nfl_empirical_worlds.py'
+      - 'tests/test_nfl_empirical_worlds.py'
+      - 'scripts/backtest_nfl_multiyear.py'
+      - '.github/workflows/nfl-empirical-worlds.yml'
+  pull_request:
+    branches: [feature/unified-ai2-platform]
+    paths:
+      - 'ai2_nfl_empirical_worlds.py'
+      - 'tests/test_nfl_empirical_worlds.py'
+      - '.github/workflows/nfl-empirical-worlds.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nfl-empirical-worlds-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  protocol:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy pandas scipy requests beautifulsoup4 pyarrow fsspec scikit-learn streamlit openpyxl
+      - run: python -m py_compile ai2_nfl_empirical_worlds.py dfs_stats_engine.py scripts/backtest_nfl_multiyear.py scripts/backtest_nfl_player_dk_means.py
+      - env:
+          PYTHONPATH: .:tests
+        run: |
+          python -m unittest discover -s tests -p 'test_nfl_empirical_worlds.py' -v
+          python -m unittest discover -s tests -p 'test_nfl_multiyear.py' -v
+          python -m unittest discover -s tests -p 'test_nfl_*.py' -v
+  season-replay:
+    needs: protocol
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        year: [2021, 2022, 2023, 2024, 2025, 2026]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy pandas scipy requests beautifulsoup4 pyarrow fsspec scikit-learn
+      - name: Run all completed regular-season game days for frozen weeks
+        env:
+          PYTHONPATH: .
+        run: python -u -m scripts.backtest_nfl_multiyear --family game-worlds --year ${{ matrix.year }} --n-sims 400 --out-dir nfl-multiyear-${{ matrix.year }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nfl-multiyear-${{ matrix.year }}
+          path: nfl-multiyear-${{ matrix.year }}/
+          if-no-files-found: warn
+  cross-season-review:
+    needs: season-replay
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy pandas scipy requests beautifulsoup4 pyarrow fsspec scikit-learn
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: nfl-multiyear-*
+          path: seasons
+      - name: Select only on 2021-23 and grade 2024-26 without retuning
+        env:
+          PYTHONPATH: .
+        run: python -u -m scripts.backtest_nfl_multiyear --family game-worlds --aggregate-dir seasons --out-dir nfl-multiyear-review
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nfl-multiyear-review
+          path: nfl-multiyear-review/
+          if-no-files-found: warn
