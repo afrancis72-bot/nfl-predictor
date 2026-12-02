@@ -78,6 +78,14 @@ def _rolling_player_games(history, season, week, *, include_week=False,
         if unique in seen:
             raise ValueError("Duplicate player/team/position week in NFL history")
         seen.add(unique)
+        # Do not treat relief appearances or tiny passing samples as QB starts.
+        # Rushing-heavy games retain a separate viable-opportunity path.
+        if pos == "QB":
+            attempts = pd.to_numeric(r.get("attempts"), errors="coerce")
+            carries = pd.to_numeric(r.get("carries"), errors="coerce")
+            if not ((pd.notna(attempts) and attempts >= 15) or
+                    (pd.notna(carries) and carries >= 8)):
+                continue
         score = dk_classic_points(r, pos)
         if not np.isfinite(score):
             continue
