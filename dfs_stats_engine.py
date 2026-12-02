@@ -280,7 +280,9 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                              draft_personnel=False,
                              ceiling_experiment=False,qb_td_style_priors=None,
                              joint_target_profiles=None,joint_target_strength=0.,
-                             joint_target_season=None,joint_target_week=None):
+                             joint_target_season=None,joint_target_week=None,
+                             empirical_world_mode='off',empirical_world_profile=None,
+                             empirical_world_season=None,empirical_world_week=None):
     """Return (sim_players, dk_points, stat_draws).
 
     rates is the pregame player baseline produced by props_data.make_rates().
@@ -288,6 +290,16 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
     attempts and score +1 for the opposing DST. Turnovers, TDs and points allowed
     are also shared between offense and DST.
     """
+    from ai2_nfl_empirical_worlds import MODES,sample_world_residuals,bounded_count
+    if empirical_world_mode not in MODES:
+        raise ValueError("Unknown empirical football world mode")
+    if empirical_world_mode!='off':
+        if not isinstance(empirical_world_profile,dict) or empirical_world_season is None or empirical_world_week is None:
+            raise ValueError("Empirical worlds require verified dated evidence")
+        if possession_strength or game_matchup_strength or market_weight or draft_personnel or component_strength or defense_weight:
+            raise ValueError("Empirical world experiment cannot stack other game-level interventions")
+    elif empirical_world_profile is not None:
+        raise ValueError("Empirical world evidence supplied while experiment disabled")
     if not isinstance(ceiling_experiment,bool):
         raise ValueError('Ceiling experiment flag must be boolean')
     if qb_td_style_priors and not ceiling_experiment:
@@ -517,6 +529,17 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                 'live_lineup_scoring_enabled':False,
                 'game_clock_shared':True,
             }
+        empirical_residuals=None
+        empirical_rng=None
+        if empirical_world_mode!='off':
+            stable=f"{int(seed)}|{game}|empirical-worlds".encode("utf-8")
+            empirical_rng=np.random.default_rng(int.from_bytes(hashlib.sha256(stable).digest()[:8],"little"))
+            empirical_residuals=sample_world_residuals(empirical_world_profile,empirical_world_season,
+                empirical_world_week,ns,empirical_rng)
+            stat_draws[f'__EMPIRICAL_WORLD__|{game}']={'mode':empirical_world_mode,
+                'source':empirical_world_profile['source'],'training_pairs':len(empirical_world_profile['pairs']),
+                'season':empirical_world_season,'week':empirical_world_week,
+                'paired_game_sampling':True,'chronological_possessions':False,'production_enabled':False}
         # Shared pace/script shock for both teams in the game.
         pace=rng.lognormal(-0.5*.10**2,.10,size=ns)
         script=rng.normal(0,1,size=ns)
@@ -775,6 +798,10 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
             pass_fraction_scenario=np.clip(pass_fraction*np.exp(.12*team_script),.25,.88)
             dropbacks=rng.binomial(team_plays,pass_fraction_scenario)
             dropbacks=np.maximum(0,dropbacks)
+            if empirical_world_mode in ('volume','both'):
+                team_plays=bounded_count(empirical_rng,empirical_residuals[:,ti,0],expected_plays,100,35)
+                dropbacks=bounded_count(empirical_rng,empirical_residuals[:,ti,1],
+                    expected_dropbacks,team_plays)
             if possession_world is not None:
                 # Actual TEAM plays/dropbacks are sums of sequential drives,
                 # not re-sampled from an independent team-game Poisson prior.
@@ -1151,6 +1178,16 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
             pass_td=rng.binomial(total_td,pass_share)
             if possession_world is not None:
                 pass_td=possession_world['pass_tds'].astype(np.int32)
+            if empirical_world_mode in ('scoring','both'):
+                # Sample both observed scoring channels from the SAME paired
+                # game residual, not an independent extra TD or DK-point boost.
+                # Monotone transport corrects clipping without increasing the
+                # pregame mean by construction; actual draw means are audited.
+                pass_td=bounded_count(empirical_rng,empirical_residuals[:,ti,2],
+                    expected_td*float(pass_share),np.minimum(team_comp.astype(int),8))
+                empirical_rush_td=bounded_count(empirical_rng,empirical_residuals[:,ti,3],
+                    expected_td*(1-float(pass_share)),np.minimum(rushes,8-pass_td))
+                total_td=pass_td+empirical_rush_td
             # A passing touchdown must be a completed pass. Preserve the team
             # touchdown budget by moving any excess to rushing opportunities.
             # A TD must be backed by an actual reception or carry. Under a
@@ -1169,6 +1206,8 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
             pass_td=np.clip(pass_td,min_pass,max_pass)
             rush_td=total_td-pass_td
             # All downstream team/DST audits must reflect the feasible TD draw.
+            stat_draws[f'__TEAM_SCORING__|{team}']['simulated_pass_tds']=pass_td
+            stat_draws[f'__TEAM_SCORING__|{team}']['simulated_rush_tds']=rush_td
             stat_draws[f'__TEAM_SCORING__|{team}']['simulated_offensive_tds']=total_td
             stat_draws[f'__TEAM_SCORING__|{team}']['simulated_offensive_points']=7*total_td+3*fgs
             int_rate=np.clip(int_pg/max(pass_pg,1),.005,.065); ints=rng.binomial(attempts,int_rate)
