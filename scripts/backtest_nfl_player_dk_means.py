@@ -127,7 +127,8 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
              qb_style_defense=False,ceiling_experiment=False,ceiling_audit_rows=None,
              joint_target_strength=0.,team_pass_env_weight=.5,
              sunday_only=True,game_coverage_rows=None,
-             allow_week4_context_warmup=False,context_coverage_rows=None):
+             allow_week4_context_warmup=False,context_coverage_rows=None,
+             empirical_world_mode='off',game_world_rows=None):
     h=clean_weekly(weekly)
     results=[]
     failures=[]
@@ -147,6 +148,12 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
         if joint_target_strength:
             from ai2_nfl_joint_target_share import pregame_target_profiles
             target_options=dict(joint_target_strength=joint_target_strength,joint_target_profiles=pregame_target_profiles(weekly,season,week),joint_target_season=season,joint_target_week=week)
+        world_options={}
+        if empirical_world_mode!='off':
+            from ai2_nfl_empirical_worlds import pregame_world_profile
+            world_options=dict(empirical_world_mode=empirical_world_mode,
+                empirical_world_profile=pregame_world_profile(weekly,schedules,season,week),
+                empirical_world_season=season,empirical_world_week=week)
         ceiling_options={}
         if ceiling_experiment:
             from ai2_nfl_qb_style import qb_td_priors
@@ -255,7 +262,7 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                     redzone_profiles=redzone_prior,
                     redzone_strength=redzone_strength,
                     redzone_target_season=season,
-                    redzone_target_week=week,team_pass_env_weight=team_pass_env_weight,**ceiling_options,**target_options)
+                    redzone_target_week=week,team_pass_env_weight=team_pass_env_weight,**ceiling_options,**target_options,**world_options)
             except (KeyError,ValueError,TypeError,IndexError) as e:
                 failures.append(f"{season} W{week} {away}@{home}: {str(e)[:150]}")
                 continue
@@ -265,6 +272,10 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
             observations=h[(h["season"].eq(season))&
                            (h["week"].eq(week))&
                            h["recent_team"].map(canonical_team).isin((away,home))].copy()
+            if game_world_rows is not None:
+                from ai2_nfl_empirical_worlds import audit_game_world
+                game_world_rows.extend(audit_game_world(away,home,season,week,
+                    observations,stat_draws,audit_model_name))
             lookup={}
             for a in observations.to_dict("records"):
                 k=(_norm_name(a["player_name"]),canonical_team(a["recent_team"]),
