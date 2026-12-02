@@ -91,3 +91,4 @@ jobs:
           if-no-files-found: warn
 # Trigger regression validation
 # Trigger historical backtest
+# Trigger QB ceiling validation
