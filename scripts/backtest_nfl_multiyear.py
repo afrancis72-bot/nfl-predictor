@@ -96,10 +96,11 @@ def run_year(history,schedules,snaps,year,n_sims=WORLDS):
     completed,canceled=frozen_games(schedules,year)
     results={}; details={}; artifacts={}
     for label,(context,volume,share) in ARMS.items():
-        stats=[]; coverage=[]; team=[]; wr=[]
+        stats=[]; coverage=[]; team=[]; wr=[]; context_coverage=[]
         rows,issues=evaluate(history,schedules,snaps,year,weeks_for(year),
             games_per_week=None,sunday_only=False,n_sims=n_sims,
             use_context_rates=context,role_defense_strength=.5 if context else 0.,
+            allow_week4_context_warmup=True,context_coverage_rows=context_coverage,
             qb_style_defense=context,ceiling_experiment=context,
             joint_target_strength=share,team_pass_env_weight=volume,
             stat_audit_rows=stats,game_coverage_rows=coverage,
@@ -110,12 +111,17 @@ def run_year(history,schedules,snaps,year,n_sims=WORLDS):
         n_games=int(cov[["week","game"]].drop_duplicates().shape[0])
         if n_games+len(issues)!=len(completed):
             raise ValueError(f"Game accounting mismatch {year} {label}: {n_games}+{len(issues)} vs {len(completed)}")
+        if context and ([z["week"] for z in context_coverage]!=weeks_for(year) or
+            context_coverage[0]["status"]!="neutral_insufficient_current_season_games" or
+            any(z["status"]!="scored_context" for z in context_coverage[1:])):
+            raise ValueError(f"Invalid week-level contextual evidence {year} {label}")
         results[label]=rows
         details[label]={"vs_simple_history":metric_summary(rows),
              "history_lift_ci":game_cluster_lift_ci(rows),
              "position_vs_simple_history":{str(p):metric_summary(g) for p,g in rows.groupby("position")},
              "weeks_vs_simple_history":{str(w):metric_summary(g) for w,g in rows.groupby("week")},
              "coverage":summarize_coverage(cov),"team":team_summary(teams),
+             "context_coverage_by_week":context_coverage,
              "stat_audit":stat_summary(s),"skipped_games":issues,
              "scheduled_completed_games":len(completed),"simulated_games":n_games}
         for k,f in (("scores",rows),("stats",s),("coverage",cov),("team",teams),("wr",pd.DataFrame(wr))):
@@ -197,7 +203,7 @@ def aggregate(root):
         "production_gate":"LOCKED","limitations":[
           "Research protocol, not untouched prospective or complete live DraftKings replay.",
           "Earlier design decisions used 2025/26 results; selection restricted to 2021–23 in this run.",
-          "Weeks 1–3 excluded for minimum current-season samples; 2026 stops at W12.",
+          "Weeks 1–3 excluded for minimum current-season samples; 2026 stops at W12. W4 venue/season context explicitly neutral with only three prior current-season games; other components retain their own evidence requirements.",
           "Reconstructed rosters, observed-row matching and partial DK scoring; availability, routes, rainfall, salary/ownership and contest outcomes not proven.",
           "No automatic promotion, even if all historical thresholds pass."]},paired
 
