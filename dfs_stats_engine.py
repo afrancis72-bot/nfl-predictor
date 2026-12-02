@@ -278,7 +278,9 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                              football_availability_snapshot=None,
                              football_availability_as_of_utc=None,
                              draft_personnel=False,
-                             ceiling_experiment=False,qb_td_style_priors=None):
+                             ceiling_experiment=False,qb_td_style_priors=None,
+                             joint_target_profiles=None,joint_target_strength=0.,
+                             joint_target_season=None,joint_target_week=None):
     """Return (sim_players, dk_points, stat_draws).
 
     rates is the pregame player baseline produced by props_data.make_rates().
@@ -297,6 +299,12 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
             raise ValueError('Unsupported QB rushing TD group prior')
     target_concentration=(60. if ceiling_experiment and role_share_concentration is None else role_share_concentration)
     carry_concentration=(90. if ceiling_experiment and role_share_concentration is None else role_share_concentration)
+    if not np.isfinite(joint_target_strength) or not 0<=joint_target_strength<=1:
+        raise ValueError('Invalid joint target share strength')
+    if joint_target_strength and (joint_target_season is None or joint_target_week is None or not isinstance(joint_target_profiles,dict)):
+        raise ValueError('Experimental joint target allocation requires dated profiles')
+    if joint_target_strength and (draft_personnel or wr_role_strength):
+        raise ValueError('Joint target experiment cannot be stacked with personnel or WR-role intervention')
     out_players=out_players or []
     if draft_personnel:
         from ai2_nfl_draft_personnel import shrink_efficiency, personnel_factors, availability_masks, scenario_allocation
@@ -881,6 +889,21 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                 if not np.isclose(target_rates.sum()+leftover,post_target_budget,
                                   rtol=0.,atol=1e-7):
                     raise ValueError("WR role candidate changed total receiving opportunity")
+            if joint_target_strength:
+                from ai2_nfl_joint_target_share import reconcile_target_share
+                from ai2_nfl_matchups import canonical_team
+                # Keep absence redistribution authoritative; no historical
+                # conditional share may reintroduce confirmed OUT workload.
+                if missing_t<=0:
+                    target_rates,leftover,joint_diag=reconcile_target_share(
+                        target_rates,leftover,list(skill['Name'].astype(str)),
+                        joint_target_profiles.get(canonical_team(team)),
+                        season=joint_target_season,week=joint_target_week,strength=joint_target_strength)
+                else:
+                    joint_diag={'status':'skipped_confirmed_absence_redistribution'}
+                stat_draws[f'__JOINT_TARGET_ALLOCATION__|{team}']=joint_diag
+                if not np.isclose(target_rates.sum()+leftover,post_target_budget,rtol=0.,atol=1e-7):
+                    raise ValueError('Joint target experiment changed total budget')
             stat_draws[f'__OPPORTUNITY__|{team}']={
                 'target_budget_before':pre_target_budget,
                 'target_budget_after':post_target_budget,
