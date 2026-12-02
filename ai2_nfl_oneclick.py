@@ -204,10 +204,18 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
     if redzone_profile and redzone_profile.get("players"):
         sim_kwargs.update(redzone_profiles=redzone_profile,redzone_strength=.5,
                           redzone_target_season=season,redzone_target_week=week)
-    players, draws, stat_draws = run_verified_stat_simulation(pool,raw_rates,role_defense_strength=role_defense_strength,**sim_kwargs)
+    context_rates=research.get("context_rates")
+    context_applied=bool(draft_manual_review and role_defense_strength and
+                         isinstance(context_rates,pd.DataFrame) and research.get("context_rate_audit"))
+    scoring_rates=context_rates if context_applied else raw_rates
+    players, draws, stat_draws = run_verified_stat_simulation(pool,scoring_rates,role_defense_strength=role_defense_strength,**sim_kwargs)
+    stat_draws["__CONTEXT_RATE_AUDIT__"]={
+        "applied":context_applied,"issue":research.get("context_rate_issue"),
+        "rows":research.get("context_rate_audit",[]) if context_applied else [],
+        "validated":False,"scope":"draft only; both paired role-defense simulations use identical contextual rates"}
     paired_matchup_rows=[]
     if role_defense_strength:
-        neutral_players,neutral_draws,neutral_stats=run_verified_stat_simulation(pool,raw_rates,role_defense_strength=0.,**sim_kwargs)
+        neutral_players,neutral_draws,neutral_stats=run_verified_stat_simulation(pool,scoring_rates,role_defense_strength=0.,**sim_kwargs)
         require_reconciled_player_audit(neutral_players,neutral_draws,summarize_simulated_players(neutral_players,neutral_draws,neutral_stats))
         paired_matchup_rows=paired_projection_rows(players,draws,neutral_players,neutral_draws,seed=seed,season=season,week=week)
     if simulation_mode=="availability_aware":
@@ -590,6 +598,7 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
         "opponent_role_prior_opponents": role_detail_report,
         "opponent_role_stat_scoring_audit": role_defense_ledger,
         "draft_role_defense_strength": role_defense_strength,
+        "context_rate_audit":stat_draws["__CONTEXT_RATE_AUDIT__"],
         "draft_role_first":bool(draft_manual_review),
         "draft_personnel_report":[v for k,v in stat_draws.items() if k.startswith("__DRAFT_PERSONNEL__|")],
         "draft_rush_efficiency_report":stat_draws.get("__DRAFT_RUSH_EFFICIENCY__",[]),
