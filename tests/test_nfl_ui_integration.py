@@ -18,7 +18,7 @@ class UnifiedNFLUITests(unittest.TestCase):
                 app.session_state["sport"] = "NFL"
                 app.run()
                 self.assertFalse(app.exception, [str(e.message) for e in app.exception])
-                self.assertIn("BUILD MY 20 LINEUPS",
+                self.assertIn("BUILD MY 14 LINEUPS",
                               [b.label for b in app.button])
                 self.assertIn("DraftKings salary CSV",
                               [u.label for u in app.get("file_uploader")])
