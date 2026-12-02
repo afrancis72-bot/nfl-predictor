@@ -29,7 +29,8 @@ SOURCE = "nflverse own-player pregame stat channels by pregame role versus oppon
 #  minimum result-game denominator). Missing denominators represent volume / game.
 CHANNELS = {
     "QB": {"pass_attempts": ("attempts", None, 0., 0.),
-           "pass_ypa": ("passing_yards", "attempts", 60., 12.)},
+           "pass_ypa": ("passing_yards", "attempts", 60., 12.),
+           "rush_ypc": ("rushing_yards", "carries", 30., 5.)},
     "RB": {"carries": ("carries", None, 0., 0.),
            "targets": ("targets", None, 0., 0.),
            "rush_ypc": ("rushing_yards", "carries", 22., 5.),
@@ -93,6 +94,9 @@ def role_channel_observations(history, season, week):
             if stamp in seen:
                 raise ValueError("Duplicate player-week in defensive stat history")
             seen.add(stamp)
+            # QB defense comparisons must represent substantial game roles.
+            if pos=="QB" and not (_numeric(row,"attempts")>=15 or _numeric(row,"carries")>=8):
+                continue
             role=role_lookup.get((int(sy),int(sw),ident[1],pos,
                                   _name(row["player_name"])))
             games=previous[ident]
@@ -298,6 +302,11 @@ def apply_role_defense_to_rates(rates,slate_roles,profiles,*,season,week,
         i=indexed[key]
         applied={}
         for channel in CHANNELS[position]:
+            # QB rushing efficiency is measured only from meaningful carry
+            # samples and should not be applied to low-volume pocket passers.
+            if position=="QB" and channel=="rush_ypc":
+                carries=pd.to_numeric(revised.at[i,"carries_pg"],errors="coerce") if "carries_pg" in revised else 0.
+                if not pd.notna(carries) or carries<4.: continue
             factor=factors.get((opponent,role,channel),1.)
             if abs(factor-1.)<1e-12:
                 continue
