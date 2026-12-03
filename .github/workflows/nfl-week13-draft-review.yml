@@ -1,0 +1,28 @@
+name: NFL Week 13 unified draft review
+on:
+  push:
+    branches: [fix/unified-nfl-context-20261202]
+    paths:
+      - 'scripts/validate_live_nfl_week13_draft.py'
+      - 'tests/fixtures/2026_week13_user_dk_slate.csv'
+      - '.github/workflows/nfl-week13-draft-review.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - run: python -u -m scripts.validate_live_nfl_week13_draft
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: week13-unified-draft-review-only
+          path: report/
+          if-no-files-found: warn
