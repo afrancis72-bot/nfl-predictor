@@ -1,0 +1,26 @@
+name: NFL receiving opportunity suppression trace
+on:
+  push:
+    branches: [fix/unified-nfl-context-20261202]
+    paths:
+      - 'scripts/audit_nfl_receiving_suppression.py'
+      - '.github/workflows/nfl-receiving-suppression.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  trace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy pandas scipy requests beautifulsoup4 pyarrow fsspec scikit-learn
+      - run: python -u -m scripts.audit_nfl_receiving_suppression
+      - uses: actions/upload-artifact@v4
+        with:
+          name: receiving-suppression-trace
+          path: report/receiver.json
+          if-no-files-found: error
