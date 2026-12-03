@@ -1,4 +1,4 @@
-"""Frozen Week 4 2026 research portfolio replay. Two-stage CI:
+"""Frozen 2026 research portfolio replay. Two-stage CI:
 build sees ONLY archived salaries and pre-week football inputs; grade loads
 the real contest only after all candidate rosters have been frozen.
 Not a release approval, actual pre-lock snapshot, or profitability estimate.
@@ -11,7 +11,9 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import milp, Bounds, LinearConstraint
 from scipy.sparse import coo_matrix
-from scripts.audit_nfl_historical_salary import SOURCES,CONTEST,fetch,parse_salary,norm,team,game
+from scripts.audit_nfl_historical_salary import SOURCES,CONTEST,RECENT,fetch,parse_salary,norm,team,game
+SALARY_SOURCES={3:RECENT+"data/slates/DKSalaries_2026_wk03_main.csv",4:SOURCES[(2026,4)]}
+CONTEST_SOURCES={3:RECENT+"data/ownership/DK-2026-03-main_playaction_standings.csv",4:CONTEST}
 from scripts.backtest_nfl_player_dk_means import pregame_game_pool
 from scripts.backtest_nfl_multiyear import load_sources
 from props_data import included_history,make_rates,dk_classic_points,COUNT_COLS
@@ -147,7 +149,7 @@ def select(candidates,ids,draws,*,history=False):
     return out
 
 def build(out):
-    raw,salary_sha=fetch(SOURCES[(YEAR,WEEK)]);salary,date=parse_salary(raw,YEAR,WEEK)
+    raw,salary_sha=fetch(SALARY_SOURCES[WEEK]);salary,date=parse_salary(raw,YEAR,WEEK)
     hist,schedule,snaps,manifest=load_sources(YEAR)
     # Physically strip target and future rows before any forecast function.
     history=included_history(hist,YEAR,WEEK)
@@ -190,7 +192,7 @@ def build(out):
         print("FROZEN",arm,len(portfolios[arm]),flush=True)
     players={str(p.ID):{"name":str(p.Name),"team":str(p.TeamAbbrev),"position":str(p.Position),"salary":int(p.Salary)}
              for p in pool.itertuples()}
-    report={"season":YEAR,"week":WEEK,"date":date,"salary_source":SOURCES[(YEAR,WEEK)],"salary_sha256":salary_sha,
+    report={"season":YEAR,"week":WEEK,"date":date,"salary_source":SALARY_SOURCES[WEEK],"salary_sha256":salary_sha,
         "seed":SEED,"worlds":WORLDS,"coverage":coverage,"sources":manifest,"candidate_count":len(candidates),
         "players":players,"portfolios":portfolios,"production_gate":"LOCKED",
         "limitations":["Reconstructed pregame role pool, not verified complete historical active roster.",
@@ -209,7 +211,7 @@ def contest_points(c):
     return dict(zip(f.key,f.points))
 
 def grade(frozen_path,out):
-    b=frozen_path.read_bytes();f=json.loads(b);c,digest=fetch(CONTEST)
+    b=frozen_path.read_bytes();f=json.loads(b);c,digest=fetch(CONTEST_SOURCES[WEEK])
     if f["season"]!=YEAR or f["week"]!=WEEK or set(f["portfolios"])!=set(ARMS): raise ValueError("Wrong frozen portfolio")
     actual=contest_points(c)
     # Explicit zero FPTS is a legitimate observed zero. Missing row is not.
@@ -239,11 +241,11 @@ def grade(frozen_path,out):
         summary[arm]={"graded":len(s),"ungraded":COUNT-len(s),
           "mean":float(np.mean(scores)) if scores else None,"best":max(scores) if scores else None,
           "best_rank":min(r["rank"] for r in s) if s else None,
-          "above_field_median":sum(r["actual"]>np.median(field) for r in s),
+          "above_field_median":int(sum(r["actual"]>np.median(field) for r in s)),
           "top_10pct":sum(r["rank"]<=len(field)*.1 for r in s),
           "top_1pct":sum(r["rank"]<=len(field)*.01 for r in s),
-          "zero_score_players":sum(actual.get((norm(f["players"][k]["name"]),f["players"][k]["position"]))==0 for l in lineups for k in l["ids"])}
-    report={"frozen_sha256":hashlib.sha256(b).hexdigest(),"contest_sha256":digest,"contest_source":CONTEST,
+          "zero_score_players":int(sum(actual.get((norm(f["players"][k]["name"]),f["players"][k]["position"]))==0 for l in lineups for k in l["ids"]))}
+    report={"frozen_sha256":hashlib.sha256(b).hexdigest(),"contest_sha256":digest,"contest_source":CONTEST_SOURCES[WEEK],
         "field_entries":len(field),"field_median":float(np.median(field)),"field_winner":float(field.max()),
         "coverage":f["coverage"],"candidate_count":f["candidate_count"],"summary":summary,
         "lineups":rows,"production_gate":"LOCKED","payouts_available":False,
@@ -252,7 +254,9 @@ def grade(frozen_path,out):
     print(json.dumps(report,indent=2,allow_nan=False),flush=True)
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--build",action="store_true");p.add_argument("--frozen");p.add_argument("--out",required=True);a=p.parse_args()
+    global WEEK
+    p=argparse.ArgumentParser();p.add_argument("--build",action="store_true");p.add_argument("--frozen");p.add_argument("--out",required=True);p.add_argument("--week",type=int,choices=(3,4),default=4);a=p.parse_args()
+    WEEK=a.week
     if a.build==bool(a.frozen): p.error("Choose build or grade")
     if a.build: build(Path(a.out))
     else: grade(Path(a.frozen),Path(a.out))
