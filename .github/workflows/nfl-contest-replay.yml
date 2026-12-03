@@ -1,0 +1,53 @@
+name: NFL frozen historical contest replay
+on:
+  push:
+    branches: [fix/unified-nfl-context-20261202]
+    paths:
+      - 'scripts/backtest_nfl_contest_replay.py'
+      - 'tests/test_nfl_contest_replay.py'
+      - '.github/workflows/nfl-contest-replay.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nfl-contest-replay-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  freeze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy pandas scipy requests beautifulsoup4 pyarrow fsspec scikit-learn
+      - run: python -m unittest discover -s tests -p 'test_nfl_contest_replay.py' -v
+      - name: Build all portfolios using prior-week statistics only
+        run: python -u -m scripts.backtest_nfl_contest_replay --build --out frozen
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frozen-pregame-portfolios
+          path: frozen/frozen.json
+          if-no-files-found: error
+  grade:
+    needs: freeze
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy pandas scipy requests beautifulsoup4 pyarrow fsspec scikit-learn
+      - uses: actions/download-artifact@v4
+        with:
+          name: frozen-pregame-portfolios
+          path: frozen
+      - name: Compare frozen lineups to actual contest standings
+        run: python -u -m scripts.backtest_nfl_contest_replay --frozen frozen/frozen.json --out results
+      - uses: actions/upload-artifact@v4
+        with:
+          name: historical-contest-replay-report
+          path: results/
+          if-no-files-found: error
