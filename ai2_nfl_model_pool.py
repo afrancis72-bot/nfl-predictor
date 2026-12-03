@@ -78,7 +78,7 @@ def create_observed_model_pool(research, *, draft_role_first=False):
                 outs.append({"player": name, "team": team})
             reject(ident,name, "confirmed unavailable")
             continue
-        if status in {"Q", "QUESTIONABLE"} and not (draft_role_first and pos in {"RB","WR","TE"}):
+        if status in {"Q", "QUESTIONABLE"} and not (draft_role_first and pos in {"QB","RB","WR","TE"}):
             reject(ident,name, "questionable without verified availability")
             continue
         match = MATCHUP.match(str(row["Game Info"] or ""))
@@ -153,6 +153,7 @@ def create_observed_model_pool(research, *, draft_role_first=False):
         prepared.append({
             "ID": ident, "Name": name, "Position": pos, "TeamAbbrev": team,
             "draft_role_first":bool(draft_role_first),
+            "conditional_qb_active":bool(draft_role_first and pos=="QB" and status in {"Q","QUESTIONABLE"}),
             "draft_vacancy_reason":"; ".join(vacancy.get((team,pos),[])),
             "pregame_role_gate": (evidence or {}).get("Role gate", "UNAVAILABLE"),
             "emerging_role_limited": (evidence or {}).get("Role gate") == "EMERGING_LIMITED",
@@ -221,7 +222,7 @@ def create_observed_model_pool(research, *, draft_role_first=False):
                          "Observed pass attempts/game":numeric("pass_attempts_pg"),
                          "Role gate":str(evidence.get("Role gate","")),"Role rationale":str(evidence.get("Role rationale","")),
                          "In simulation pool":ident in included,
-                         "Pool reason":"Included" if ident in included else excluded_by_id.get(ident,"Unclassified exclusion - investigate")})
+                         "Pool reason":("Conditional QB active forecast; not selectable until cleared" if str(row.get("Position","")).upper()=="QB" and str(row.get("current_status","")).upper().strip() in {"Q","QUESTIONABLE"} else "Included") if ident in included else excluded_by_id.get(ident,"Unclassified exclusion - investigate")})
     return frame, raw_rates, outs, {
         "eligible_player_count": len(frame),
         "pregame_consistency_blocked": sum(

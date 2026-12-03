@@ -23,6 +23,10 @@ def player_opportunity_evidence(row, *, value_ceiling=5000):
         salary = float(row.get("Salary", 0))
     except (ValueError, TypeError):
         return False, "Missing salary"
+    # A conditional QB represents an active-start sensitivity, not a confirmed starter.
+    # Preserve football accounting and forecasts; do not put him in a DK candidate.
+    if position=="QB" and (row.get("conditional_qb_active") is True or str(row.get("dk_status","")).strip().upper() in {"Q","QUESTIONABLE"}):
+        return False,"Questionable QB: active-start forecast only; verify clearance before selection"
     if row.get("draft_role_first") is True and position in {"WR","RB","TE"}:
         if str(row.get("dk_status","")).upper() in {"Q","QUESTIONABLE"}:
             return False,"Questionable: simulated in availability scenarios but not selectable until cleared"

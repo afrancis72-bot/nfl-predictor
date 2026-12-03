@@ -23,13 +23,15 @@ from ai2_nfl_role_matchups import (
 )
 from ai2_nfl_matchups import canonical_team
 from ai2_nfl_opponent_relative import _identity
+from ai2_nfl_qb_style import classify_qb, qb_style_from_games
 
 SOURCE = "nflverse own-player pregame stat channels by pregame role versus opponent"
 # (numerator, denominator, minimum own pregame denominator,
 #  minimum result-game denominator). Missing denominators represent volume / game.
 CHANNELS = {
     "QB": {"pass_attempts": ("attempts", None, 0., 0.),
-           "pass_ypa": ("passing_yards", "attempts", 60., 12.)},
+           "pass_ypa": ("passing_yards", "attempts", 60., 12.),
+           "rush_ypc": ("rushing_yards", "carries", 30., 5.)},
     "RB": {"carries": ("carries", None, 0., 0.),
            "targets": ("targets", None, 0., 0.),
            "rush_ypc": ("rushing_yards", "carries", 22., 5.),
@@ -56,7 +58,7 @@ def _numeric(row, key):
         return float("nan")
 
 
-def role_channel_observations(history, season, week):
+def role_channel_observations(history, season, week, *, qb_style=False):
     """Strictly prior-week opponent-game rows with per-player frozen baselines."""
     yr,wk=int(season),int(week)
     if not 1<=wk<=23:
@@ -93,11 +95,17 @@ def role_channel_observations(history, season, week):
             if stamp in seen:
                 raise ValueError("Duplicate player-week in defensive stat history")
             seen.add(stamp)
+            # QB defense comparisons must represent substantial game roles.
+            if pos=="QB" and not (_numeric(row,"attempts")>=15 or _numeric(row,"carries")>=8):
+                continue
             role=role_lookup.get((int(sy),int(sw),ident[1],pos,
                                   _name(row["player_name"])))
             games=previous[ident]
             if role and len(games)>=3:
-                for channel,(num,den,min_prior,min_game) in CHANNELS[pos].items():
+                channels=dict(CHANNELS[pos])
+                if qb_style and pos=="QB":
+                    channels["carries"]=("carries",None,0.,0.)
+                for channel,(num,den,min_prior,min_game) in channels.items():
                     old=[(_numeric(q,num),_numeric(q,den) if den else 1.)
                          for q in games]
                     old=[(a,b) for a,b in old if np.isfinite(a) and
@@ -121,7 +129,7 @@ def role_channel_observations(history, season, week):
                     current=(actual_num if den is None
                              else actual_num/max(actual_den,1.))
                     relative=(current/baseline)-1.
-                    output.append({
+                    record={
                         "season":int(sy),"week":int(sw),
                         "defense":role["defense"],"offense":ident[1],
                         "player":str(row["player_name"]),
@@ -132,7 +140,11 @@ def role_channel_observations(history, season, week):
                             relative,-MAX_ABS_RESIDUAL,MAX_ABS_RESIDUAL)),
                         "prior_games":len(old),
                         "source":SOURCE,
-                    })
+                    }
+                    output.append(record)
+                    style=qb_style_from_games(games) if qb_style and pos=="QB" else None
+                    if style:
+                        output.append(dict(record,role=role["role"]+"_"+style))
             pending.append((ident,row))
         # Entire gameweek is written only AFTER observations have been scored.
         for ident,row in pending:
@@ -143,14 +155,14 @@ def role_channel_observations(history, season, week):
 def role_channel_profiles(history, season, week, *, defense_window=10,
                           min_observations=5, min_defense_games=3,
                           min_opportunities=18., shrink_games=10.,
-                          shrink_opportunities=90.):
+                          shrink_opportunities=90., qb_style=False):
     """Defense x role x STAT channel, bounded and shrunk to no effect."""
     yr,wk=int(season),int(week)
     if (defense_window<1 or min_observations<2 or min_defense_games<2
         or min_opportunities<=0 or shrink_games<=0 or
         shrink_opportunities<=0):
         raise ValueError("Invalid conservative defensive role evidence rules")
-    observations=role_channel_observations(history,yr,wk)
+    observations=role_channel_observations(history,yr,wk,qb_style=qb_style)
     if observations.empty:
         return pd.DataFrame(columns=COLUMNS),observations
     profiles=[]
@@ -185,7 +197,7 @@ def role_channel_profiles(history, season, week, *, defense_window=10,
     return pd.DataFrame(profiles,columns=COLUMNS),observations
 
 
-def validated_role_lookup(profiles, *, season, week, strength):
+def validated_role_lookup(profiles, *, season, week, strength, qb_style=False):
     """Fail closed on unknown or future/undated role matchup inputs."""
     if isinstance(strength,bool) or not isinstance(strength,(float,int,np.floating)):
         raise ValueError("Role defensive strength must be numeric")
@@ -207,10 +219,13 @@ def validated_role_lookup(profiles, *, season, week, strength):
             (int(season),int(week))):
             raise ValueError("Unverified or wrong-week role defensive stat profile")
         role=str(row["role"]); channel=str(row["channel"])
-        if role not in {f"{pos}{i}" for pos,n in ROLE_LIMIT.items()
+        base_role,_,style=role.partition("_")
+        if style and (not qb_style or base_role[:2]!="QB" or style not in {"mobile","pocket"}):
+            raise ValueError("Unknown QB workload style")
+        if base_role not in {f"{pos}{i}" for pos,n in ROLE_LIMIT.items()
                         for i in range(1,n+1)}:
             raise ValueError("Unknown defensive role")
-        if channel not in CHANNELS[role[:2]]:
+        if channel not in CHANNELS[role[:2]] and not (qb_style and role[:2]=="QB" and channel=="carries"):
             raise ValueError("Unknown role stat channel")
         if (int(row["observations"])<5 or
             int(row["defense_games"])<3 or
@@ -227,7 +242,7 @@ def validated_role_lookup(profiles, *, season, week, strength):
 
 
 def apply_role_defense_to_rates(rates,slate_roles,profiles,*,season,week,
-                                strength):
+                                strength,qb_style=False):
     """Apply validated PREgame role/opponent effects to real player stat rates.
 
     Relative target/carry changes affect both opportunities and aggregate
@@ -238,7 +253,7 @@ def apply_role_defense_to_rates(rates,slate_roles,profiles,*,season,week,
     Returns a fresh DataFrame and an inspectable individual-player ledger.
     """
     factors=validated_role_lookup(profiles,season=season,week=week,
-                                   strength=strength)
+                                   strength=strength,qb_style=qb_style)
     if not isinstance(rates,pd.DataFrame):
         raise ValueError("Missing pregame stat-rate inputs")
     revised=rates.copy(deep=True)
@@ -297,8 +312,26 @@ def apply_role_defense_to_rates(rates,slate_roles,profiles,*,season,week,
             continue
         i=indexed[key]
         applied={}
-        for channel in CHANNELS[position]:
-            factor=factors.get((opponent,role,channel),1.)
+        style=classify_qb(revised.at[i,"carries_pg"] if "carries_pg" in revised else np.nan,
+                          revised.at[i,"rushing_yards_pg"] if "rushing_yards_pg" in revised else np.nan,
+                          revised.at[i,"games_played"] if "games_played" in revised else 0) if qb_style and position=="QB" else None
+        channels=list(CHANNELS[position])
+        if qb_style and position=="QB": channels.append("carries")
+        style_channels=[]
+        for channel in channels:
+            # QB rushing efficiency is measured only from meaningful carry
+            # samples and should not be applied to low-volume pocket passers.
+            if position=="QB" and channel=="rush_ypc":
+                carries=pd.to_numeric(revised.at[i,"carries_pg"],errors="coerce") if "carries_pg" in revised else 0.
+                if not pd.notna(carries) or carries<4.: continue
+            style_key=(opponent,role+"_"+style,channel) if style else None
+            pooled=factors.get((opponent,role,channel),1.)
+            if style_key in factors:
+                # Subgroups are sparse: blend with pooled evidence rather than replacing it.
+                factor=.5*pooled+.5*factors[style_key]
+                style_channels.append(channel)
+            else:
+                factor=pooled
             if abs(factor-1.)<1e-12:
                 continue
             applied[channel]=round(float(factor),6)
@@ -325,6 +358,7 @@ def apply_role_defense_to_rates(rates,slate_roles,profiles,*,season,week,
                 "player":name,"team":team,"position":position,
                 "opponent":opponent,"pregame_role":role,
                 "factor_by_stat_channel":applied,
+                "qb_workload_style":style,"style_specific_channels":style_channels,
                 "source":SOURCE,
                 "target_season":int(season),"target_week":int(week),
                 "strength":float(strength),

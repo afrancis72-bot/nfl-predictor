@@ -277,7 +277,15 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                              football_universe_target_week=None,
                              football_availability_snapshot=None,
                              football_availability_as_of_utc=None,
-                             draft_personnel=False):
+                             draft_personnel=False,
+                             ceiling_experiment=False,qb_td_style_priors=None,
+                             joint_target_profiles=None,joint_target_strength=0.,
+                             joint_target_season=None,joint_target_week=None,
+                             empirical_world_mode='off',empirical_world_profile=None,
+                             empirical_world_season=None,empirical_world_week=None,
+                             player_distribution_mode='off',player_distribution_profile=None,
+                             player_distribution_season=None,player_distribution_week=None,
+                             other_share_profiles=None,other_share_season=None,other_share_week=None):
     """Return (sim_players, dk_points, stat_draws).
 
     rates is the pregame player baseline produced by props_data.make_rates().
@@ -285,6 +293,46 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
     attempts and score +1 for the opposing DST. Turnovers, TDs and points allowed
     are also shared between offense and DST.
     """
+    if other_share_profiles is not None and (joint_target_strength or wr_role_strength or other_share_season is None or other_share_week is None):
+        raise ValueError('Measured OTHER share requires dated evidence and cannot stack target-share experiments')
+    if player_distribution_mode not in ('off','workload','conversion','both'):
+        raise ValueError("Unknown player distribution mode")
+    if player_distribution_mode!='off':
+        from ai2_nfl_player_distributions import validate_profile,team_profile,scenario_shares,conversion_weights,key as player_distribution_key
+        if player_distribution_season is None or player_distribution_week is None:
+            raise ValueError("Player distributions require dated pregame evidence")
+        validate_profile(player_distribution_profile,player_distribution_season,player_distribution_week)
+        if draft_personnel or ceiling_experiment or joint_target_strength or wr_role_strength or role_share_concentration is not None or redzone_strength or receiving_td_weight or empirical_world_mode!='off' or possession_strength:
+            raise ValueError("Player distribution experiment cannot stack other allocation or game-world interventions")
+    elif player_distribution_profile is not None:
+        raise ValueError("Player distribution evidence supplied while experiment disabled")
+    from ai2_nfl_empirical_worlds import MODES,sample_world_residuals,bounded_count
+    if empirical_world_mode not in MODES:
+        raise ValueError("Unknown empirical football world mode")
+    if empirical_world_mode!='off':
+        if not isinstance(empirical_world_profile,dict) or empirical_world_season is None or empirical_world_week is None:
+            raise ValueError("Empirical worlds require verified dated evidence")
+        if possession_strength or game_matchup_strength or market_weight or draft_personnel or component_strength or defense_weight:
+            raise ValueError("Empirical world experiment cannot stack other game-level interventions")
+    elif empirical_world_profile is not None:
+        raise ValueError("Empirical world evidence supplied while experiment disabled")
+    if not isinstance(ceiling_experiment,bool):
+        raise ValueError('Ceiling experiment flag must be boolean')
+    if qb_td_style_priors and not ceiling_experiment:
+        raise ValueError('QB style TD priors require experimental ceiling mode')
+    qb_td_style_priors=qb_td_style_priors or {}
+    from ai2_nfl_qb_style import classify_qb
+    for style,prior in qb_td_style_priors.items():
+        if style not in {'mobile','pocket'} or not .01<=float(prior['td_per_carry'])<=.20 or float(prior['carries'])<100 or int(prior['games'])<20:
+            raise ValueError('Unsupported QB rushing TD group prior')
+    target_concentration=(60. if ceiling_experiment and role_share_concentration is None else role_share_concentration)
+    carry_concentration=(90. if ceiling_experiment and role_share_concentration is None else role_share_concentration)
+    if not np.isfinite(joint_target_strength) or not 0<=joint_target_strength<=1:
+        raise ValueError('Invalid joint target share strength')
+    if joint_target_strength and (joint_target_season is None or joint_target_week is None or not isinstance(joint_target_profiles,dict)):
+        raise ValueError('Experimental joint target allocation requires dated profiles')
+    if joint_target_strength and (draft_personnel or wr_role_strength):
+        raise ValueError('Joint target experiment cannot be stacked with personnel or WR-role intervention')
     out_players=out_players or []
     if draft_personnel:
         from ai2_nfl_draft_personnel import shrink_efficiency, personnel_factors, availability_masks, scenario_allocation
@@ -440,6 +488,8 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
         'changes_live_scoring':role_share_concentration is not None,
         'warning':'Not enabled in one-click NFL scoring without independent holdout validation'
     }
+    if ceiling_experiment:
+        stat_draws['__CEILING_EXPERIMENT__']={'target_concentration':target_concentration,'carry_concentration':carry_concentration,'qb_td_style_priors':qb_td_style_priors,'validated':False,'teams':[]}
     stat_draws['__BASELINE_RESOLUTION__']=baseline_report
     stat_draws['__FOOTBALL_PLAYER_UNIVERSE__']={
         'mode':('RESEARCH_FULL_PREGAME_HISTORY' if football_only_players is not None
@@ -495,6 +545,17 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                 'live_lineup_scoring_enabled':False,
                 'game_clock_shared':True,
             }
+        empirical_residuals=None
+        empirical_rng=None
+        if empirical_world_mode!='off':
+            stable=f"{int(seed)}|{game}|empirical-worlds".encode("utf-8")
+            empirical_rng=np.random.default_rng(int.from_bytes(hashlib.sha256(stable).digest()[:8],"little"))
+            empirical_residuals=sample_world_residuals(empirical_world_profile,empirical_world_season,
+                empirical_world_week,ns,empirical_rng)
+            stat_draws[f'__EMPIRICAL_WORLD__|{game}']={'mode':empirical_world_mode,
+                'source':empirical_world_profile['source'],'training_pairs':len(empirical_world_profile['pairs']),
+                'season':empirical_world_season,'week':empirical_world_week,
+                'paired_game_sampling':True,'chronological_possessions':False,'production_enabled':False}
         # Shared pace/script shock for both teams in the game.
         pace=rng.lognormal(-0.5*.10**2,.10,size=ns)
         script=rng.normal(0,1,size=ns)
@@ -753,6 +814,10 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
             pass_fraction_scenario=np.clip(pass_fraction*np.exp(.12*team_script),.25,.88)
             dropbacks=rng.binomial(team_plays,pass_fraction_scenario)
             dropbacks=np.maximum(0,dropbacks)
+            if empirical_world_mode in ('volume','both'):
+                team_plays=bounded_count(empirical_rng,empirical_residuals[:,ti,0],expected_plays,90,40)
+                dropbacks=bounded_count(empirical_rng,empirical_residuals[:,ti,1],
+                    expected_dropbacks,team_plays)
             if possession_world is not None:
                 # Actual TEAM plays/dropbacks are sums of sequential drives,
                 # not re-sampled from an independent team-game Poisson prior.
@@ -867,6 +932,34 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                 if not np.isclose(target_rates.sum()+leftover,post_target_budget,
                                   rtol=0.,atol=1e-7):
                     raise ValueError("WR role candidate changed total receiving opportunity")
+            if other_share_profiles is not None:
+                from ai2_nfl_joint_target_share import reconcile_other_share
+                from ai2_nfl_matchups import canonical_team
+                if missing_t<=0:
+                    target_rates,leftover,other_share_diag=reconcile_other_share(
+                        target_rates,leftover,list(skill["Name"].astype(str)),
+                        other_share_profiles.get(canonical_team(team)),
+                        season=other_share_season,week=other_share_week)
+                else:
+                    other_share_diag={"status":"skipped_confirmed_absence_redistribution"}
+                stat_draws[f"__MEASURED_OTHER_SHARE__|{team}"]=other_share_diag
+                if not np.isclose(target_rates.sum()+leftover,post_target_budget,rtol=0,atol=1e-7):
+                    raise ValueError("Measured OTHER share changed total target budget")
+            if joint_target_strength:
+                from ai2_nfl_joint_target_share import reconcile_target_share
+                from ai2_nfl_matchups import canonical_team
+                # Keep absence redistribution authoritative; no historical
+                # conditional share may reintroduce confirmed OUT workload.
+                if missing_t<=0:
+                    target_rates,leftover,joint_diag=reconcile_target_share(
+                        target_rates,leftover,list(skill['Name'].astype(str)),
+                        joint_target_profiles.get(canonical_team(team)),
+                        season=joint_target_season,week=joint_target_week,strength=joint_target_strength)
+                else:
+                    joint_diag={'status':'skipped_confirmed_absence_redistribution'}
+                stat_draws[f'__JOINT_TARGET_ALLOCATION__|{team}']=joint_diag
+                if not np.isclose(target_rates.sum()+leftover,post_target_budget,rtol=0.,atol=1e-7):
+                    raise ValueError('Joint target experiment changed total budget')
             stat_draws[f'__OPPORTUNITY__|{team}']={
                 'target_budget_before':pre_target_budget,
                 'target_budget_after':post_target_budget,
@@ -891,19 +984,39 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                 'other_carry_allocation_budget_pg':float(carry_other)}
 
             tprob=np.append(np.maximum(target_rates,0),leftover); tprob=tprob/tprob.sum()
+            if player_distribution_mode!='off':
+                individual_data=team_profile(player_distribution_profile,team)
+                individual_keys=[player_distribution_key(p['Name'],p['Position']) for _,p in skill.iterrows()]
+                individual_rng=np.random.default_rng(int.from_bytes(hashlib.sha256(
+                    f"{seed}|{game}|{team}|individual-distributions".encode()).digest()[:8],"little"))
+                individual_audit={'mode':player_distribution_mode,'source':player_distribution_profile['source'],
+                    'historical_team_games':len(individual_data['games']),'production_enabled':False}
+                stat_draws[f'__PLAYER_DISTRIBUTION__|{team}']=individual_audit
             if draft_personnel and len(skill):
                 question=skill.get("dk_status",pd.Series("",index=skill.index)).astype(str).str.upper().isin(["Q","QUESTIONABLE"]).tolist()
                 masks=availability_masks(question,ns,rng)
-                targ=scenario_allocation(rng,attempts,tprob,masks,_multinomial_rows,role_share_concentration)
+                targ=scenario_allocation(rng,attempts,tprob,masks,_multinomial_rows,target_concentration)
             else:
                 masks=np.ones((ns,len(skill)),dtype=bool)
-                targ=_multinomial_rows(rng,attempts,tprob,concentration=role_share_concentration)
+                if player_distribution_mode in ('workload','both'):
+                    scenario_t,tdiag=scenario_shares(tprob,attempts,individual_keys,individual_data,'receiving',individual_rng)
+                    individual_audit['receiving_workload']=tdiag
+                    targ=np.asarray([rng.multinomial(int(n),p) for n,p in zip(attempts,scenario_t)],dtype=np.int16)
+                else:
+                    targ=_multinomial_rows(rng,attempts,tprob,concentration=target_concentration)
             # Carry allocation includes QB and an unmodeled bucket.
             qb_carry=_safe(qr.get('carries_pg') if qr is not None else np.nan,3.0)
             cbase=np.append(np.maximum(carry_rates,0),[max(qb_carry,0),carry_other])
             cprob=cbase/cbase.sum()
-            carr=(scenario_allocation(rng,rushes,cprob,masks,_multinomial_rows,role_share_concentration)
-                  if draft_personnel and len(skill) else _multinomial_rows(rng,rushes,cprob,concentration=role_share_concentration))
+            if player_distribution_mode!='off':
+                individual_rush_keys=individual_keys+[player_distribution_key(qname,'QB')]
+            if player_distribution_mode in ('workload','both'):
+                scenario_c,cdiag=scenario_shares(cprob,rushes,individual_rush_keys,individual_data,'rushing',individual_rng)
+                individual_audit['rushing_workload']=cdiag
+                carr=np.asarray([rng.multinomial(int(n),p) for n,p in zip(rushes,scenario_c)],dtype=np.int16)
+            else:
+                carr=(scenario_allocation(rng,rushes,cprob,masks,_multinomial_rows,carry_concentration)
+                      if draft_personnel and len(skill) else _multinomial_rows(rng,rushes,cprob,concentration=carry_concentration))
             oth_carries=carr[:,-1].copy()
 
             personnel_y=np.ones(ns); personnel_td=np.ones(ns)
@@ -1114,6 +1227,16 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
             pass_td=rng.binomial(total_td,pass_share)
             if possession_world is not None:
                 pass_td=possession_world['pass_tds'].astype(np.int32)
+            if empirical_world_mode in ('scoring','both'):
+                # Sample both observed scoring channels from the SAME paired
+                # game residual, not an independent extra TD or DK-point boost.
+                # Monotone transport corrects clipping without increasing the
+                # pregame mean by construction; actual draw means are audited.
+                pass_td=bounded_count(empirical_rng,empirical_residuals[:,ti,2],
+                    expected_td*float(pass_share),np.minimum(team_comp.astype(int),8))
+                empirical_rush_td=bounded_count(empirical_rng,empirical_residuals[:,ti,3],
+                    expected_td*(1-float(pass_share)),np.minimum(rushes,8-pass_td))
+                total_td=pass_td+empirical_rush_td
             # A passing touchdown must be a completed pass. Preserve the team
             # touchdown budget by moving any excess to rushing opportunities.
             # A TD must be backed by an actual reception or carry. Under a
@@ -1132,6 +1255,8 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
             pass_td=np.clip(pass_td,min_pass,max_pass)
             rush_td=total_td-pass_td
             # All downstream team/DST audits must reflect the feasible TD draw.
+            stat_draws[f'__TEAM_SCORING__|{team}']['simulated_pass_tds']=pass_td
+            stat_draws[f'__TEAM_SCORING__|{team}']['simulated_rush_tds']=rush_td
             stat_draws[f'__TEAM_SCORING__|{team}']['simulated_offensive_tds']=total_td
             stat_draws[f'__TEAM_SCORING__|{team}']['simulated_offensive_points']=7*total_td+3*fgs
             int_rate=np.clip(int_pg/max(pass_pg,1),.005,.065); ints=rng.binomial(attempts,int_rate)
@@ -1180,6 +1305,17 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
             }
             rush_td_full=np.zeros((ns,len(skill)+2),dtype=np.int16)
             qb_carries=carr[:,-2]
+            qb_style=classify_qb(qb_carry,_safe(qr.get('rushing_yards_pg') if qr is not None else np.nan,np.nan),_safe(qr.get('games_played') if qr is not None else 0,0)) if ceiling_experiment else None
+            qb_style_prior=qb_td_style_priors.get(qb_style,{})
+            qb_prior_rate=float(qb_style_prior.get('td_per_carry',.045))
+            qb_rush_noise=4.5 if ceiling_experiment and qb_style=='mobile' else 2.2
+            if ceiling_experiment:
+                stat_draws['__CEILING_EXPERIMENT__']['teams'].append({'team':team,'qb':qname,'style':qb_style,'mean_carries':float(qb_carries.mean()),'qb_rushing_yard_noise':qb_rush_noise,'qb_td_prior_rate':qb_prior_rate,'empirical_prior_applied':bool(qb_style_prior)})
+            if player_distribution_mode in ('conversion','both'):
+                individual_rec_td,rec_audit=conversion_weights(individual_keys,individual_data,player_distribution_profile,'receiving')
+                individual_rush_td,rush_audit=conversion_weights(individual_rush_keys,individual_data,player_distribution_profile,'rushing')
+                individual_audit['receiving_conversion']=rec_audit
+                individual_audit['rushing_conversion']=rush_audit
             for si in range(ns):
                 if pass_td[si]:
                     # Target share alone can assign a receiving TD to a player
@@ -1187,6 +1323,8 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                     # Use actual catches as capacity and scoring opportunity.
                     catches=rec_counts[si]
                     weights=np.asarray(catches,dtype=float)+.05*(catches>0)
+                    if player_distribution_mode in ('conversion','both'):
+                        weights*=individual_rec_td
                     if redzone_strength:
                         weights*=redzone_receiving
                     if receiving_td_multiplier is not None:
@@ -1210,9 +1348,12 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                     qb_games=max(1.,_safe(qr.get('games_played') if qr is not None else 0,1))
                     qb_hist_carries=max(0.,qb_carry)*qb_games
                     qb_hist_tds=qb_td_pg*qb_games
-                    qb_smoothed_rate=(qb_hist_tds+30.*.045)/(qb_hist_carries+30.)
-                    qb_factor=float(np.clip(qb_smoothed_rate/.065,.35,1.6))
-                    rush_weights*=np.append(skill_factors,[qb_factor, .75])
+                    qb_smoothed_rate=(qb_hist_tds+30.*qb_prior_rate)/(qb_hist_carries+30.)
+                    qb_factor=float(np.clip(qb_smoothed_rate/.065,.35,2.5 if ceiling_experiment and qb_style_prior else 1.6))
+                    if player_distribution_mode in ('conversion','both'):
+                        rush_weights*=individual_rush_td
+                    else:
+                        rush_weights*=np.append(skill_factors,[qb_factor, .75])
                     if redzone_strength:
                         rush_weights*=redzone_rushing
                     # Only runners with carries in this simulation may score.
@@ -1295,7 +1436,7 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
             # QB DK score.
             if qidx is not None:
                 qb_carries=carr[:,-2]; qb_ypc=_safe(qr.get('rushing_yards_pg') if qr is not None else np.nan,15)/max(qb_carry,.5)
-                qb_rushyd=np.where(qb_carries>0,rng.normal(qb_carries*qb_ypc,np.sqrt(np.maximum(qb_carries,1))*2.2,ns),0.)
+                qb_rushyd=np.where(qb_carries>0,rng.normal(qb_carries*qb_ypc,np.sqrt(np.maximum(qb_carries,1))*qb_rush_noise,ns),0.)
                 dk=.04*team_rec_yd+4*pass_td-ints+.1*qb_rushyd+6*qb_rush_td+3*(team_rec_yd>=300)+3*(qb_rushyd>=100)
                 out[:,qidx]=dk.astype(np.float32)
                 stat_draws[str(qbrow['Name'])]={'pass_attempts':attempts,'completions':team_comp,'passing_yards':team_rec_yd,'passing_tds':pass_td,'interceptions':ints,'sacks_taken':sacks,'carries':qb_carries,'rushing_yards':qb_rushyd,'rushing_tds':qb_rush_td}

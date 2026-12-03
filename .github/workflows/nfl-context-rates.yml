@@ -1,0 +1,122 @@
+name: NFL contextual pregame regression
+on:
+  push:
+    branches: [fix/unified-nfl-context-20261202]
+  pull_request:
+    branches: [feature/unified-ai2-platform]
+    paths:
+      - 'ai2_nfl_context_rates.py'
+      - 'ai2_nfl_qb_style.py'
+      - 'ai2_nfl_joint_target_share.py'
+      - 'ai2_nfl_wr_role_audit.py'
+      - 'tests/test_nfl_joint_target_share.py'
+      - 'scripts/backtest_nfl_joint_target_share.py'
+      - 'dfs_stats_engine.py'
+      - 'tests/test_nfl_qb_ceiling.py'
+      - 'scripts/backtest_nfl_qb_ceiling.py'
+      - 'ai2_nfl_opponent_relative.py'
+      - 'ai2_nfl_role_defense_engine.py'
+      - 'ai2_nfl_auto_intelligence.py'
+      - 'ai2_nfl_oneclick.py'
+      - 'tests/test_nfl_context_rates.py'
+      - 'scripts/backtest_nfl_context_rates.py'
+      - 'scripts/backtest_nfl_player_dk_means.py'
+      - '.github/workflows/nfl-context-rates.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  context:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy pandas scipy requests beautifulsoup4 pyarrow fsspec scikit-learn streamlit openpyxl
+      - run: python -m py_compile ai2_nfl_context_rates.py ai2_nfl_opponent_relative.py ai2_nfl_role_defense_engine.py ai2_nfl_auto_intelligence.py ai2_nfl_oneclick.py
+      - env:
+          PYTHONPATH: .:tests
+        run: |
+          python -m unittest discover -s tests -p 'test_nfl_context_rates.py' -v
+          python -m unittest discover -s tests -p 'test_nfl_qb_ceiling.py' -v
+          python -m unittest discover -s tests -p 'test_nfl_joint_target_share.py' -v
+          python -m unittest discover -s tests -p 'test_nfl_opponent_relative.py' -v
+          python -m unittest discover -s tests -p 'test_nfl_role_defense_stat_engine.py' -v
+          python -m unittest discover -s tests -p 'test_ai2_nfl_simulation_adapter.py' -v
+          python -m unittest discover -s tests -p 'test_nfl_oneclick.py' -v
+          python -m unittest discover -s tests -p 'test_nfl_bentley_release_gate.py' -v
+          python -m unittest discover -s tests -p 'test_nfl_*.py' -v
+  retrospective:
+    needs: context
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy pandas scipy requests beautifulsoup4 pyarrow fsspec scikit-learn
+      - name: Compile historical experiment
+        run: python -m py_compile scripts/backtest_nfl_context_rates.py scripts/backtest_nfl_player_dk_means.py
+      - name: Fixed parameter four-arm 2026 retrospective comparison
+        env:
+          PYTHONPATH: .
+        run: python -u -m scripts.backtest_nfl_context_rates --n-sims 400 --out-dir nfl_context_ab
+      - name: Publish paired player forecasts and contextual audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nfl-context-retrospective
+          path: nfl_context_ab/
+          if-no-files-found: warn
+  qb-ceiling-retrospective:
+    needs: context
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy pandas scipy requests beautifulsoup4 pyarrow fsspec scikit-learn
+      - name: Compile QB workload and ceiling experiments
+        run: python -m py_compile ai2_nfl_qb_style.py ai2_nfl_role_defense_engine.py dfs_stats_engine.py scripts/backtest_nfl_player_dk_means.py scripts/backtest_nfl_qb_ceiling.py
+      - name: Freeze 2025 selection and evaluate separate 2026 weeks
+        env:
+          PYTHONPATH: .
+        run: python -u -m scripts.backtest_nfl_qb_ceiling --n-sims 400 --out-dir nfl_qb_ceiling_ab
+      - name: Publish paired predictions and QB WR stat audits
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nfl-qb-ceiling-retrospective
+          path: nfl_qb_ceiling_ab/
+          if-no-files-found: warn
+  joint-target-retrospective:
+    needs: context
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy pandas scipy requests beautifulsoup4 pyarrow fsspec scikit-learn
+      - name: Compile team passing and receiver target experiments
+        run: python -m py_compile ai2_nfl_joint_target_share.py ai2_nfl_wr_role_audit.py dfs_stats_engine.py scripts/backtest_nfl_player_dk_means.py scripts/backtest_nfl_joint_target_share.py
+      - name: Paired receiver target and passing-volume replay
+        env:
+          PYTHONPATH: .
+        run: python -u -m scripts.backtest_nfl_joint_target_share --n-sims 400 --out-dir nfl_joint_target_ab
+      - name: Publish role, team accounting and paired stat forecasts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nfl-joint-target-retrospective
+          path: nfl_joint_target_ab/
+          if-no-files-found: warn
+# Trigger regression validation
+# Trigger historical backtest
+# Trigger QB ceiling validation

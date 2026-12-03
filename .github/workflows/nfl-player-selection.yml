@@ -1,0 +1,39 @@
+name: NFL historical player selection audit
+on:
+  push:
+    branches: [fix/unified-nfl-context-20261202]
+    paths:
+      - 'scripts/audit_nfl_player_selection.py'
+      - 'tests/test_nfl_player_selection.py'
+      - '.github/workflows/nfl-player-selection.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: nfl-player-selection-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy pandas
+      - run: python -m unittest discover -s tests -p 'test_nfl_player_selection.py' -v
+      - name: Retrieve frozen completed six-season replay
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 47029569624
+          pattern: nfl-multiyear-*
+          path: seasons
+      - name: Grade all models without resimulation
+        run: python -m scripts.audit_nfl_player_selection --artifact-dir seasons --out-dir selection-audit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nfl-player-selection-audit
+          path: selection-audit/

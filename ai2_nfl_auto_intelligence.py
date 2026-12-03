@@ -61,6 +61,18 @@ def collect_automatic_baselines(salaries, season, week, *, history=None, injury_
                                    & ~baseline["excluded_for_status"]
                                    & ~baseline["requires_injury_review"])
     rates = make_rates(history, season, week)
+    context_rates, context_audit, context_issue = None, [], None
+    # Only explicitly requested experimental draft mode activates context.
+    if draft_redzone:
+        try:
+            from props_matchup import fetch_schedule
+            from ai2_nfl_context_rates import contextual_rates
+            context_rates, context_audit = contextual_rates(
+                rates, history, fetch_schedule(), salary_rows, season, week)
+            if not context_audit:
+                context_issue = "No sufficiently supported venue/context player rates"
+        except (OSError, ValueError, KeyError, TypeError, TimeoutError) as exc:
+            context_issue = f"{type(exc).__name__}: {exc}"
     team_environment = predict_team_environment(history, season, week)
     snap_profiles = {}
     snap_issue = None
@@ -209,6 +221,7 @@ def collect_automatic_baselines(salaries, season, week, *, history=None, injury_
         blockers.append("Official NFL injury feed unavailable: " + injury_issue)
     return {
         "players": baseline, "raw_rates": rates, "adjusted_rates": adjusted_rates,
+        "context_rates":context_rates,"context_rate_audit":context_audit,"context_rate_issue":context_issue,
         "draft_redzone_profiles":redzone_profiles,"draft_redzone_issue":redzone_issue,
         "opponent_allowances": opponent_allowances, "opponent_history_issue": opponent_issue,
         "opponent_relative_profiles": relative_opponent,

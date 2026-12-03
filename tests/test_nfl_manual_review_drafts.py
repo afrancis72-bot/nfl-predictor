@@ -13,12 +13,15 @@ def sample_ranked():
     slots=[("QB",7300),("RB",6900),("RB",6500),
            ("WR",6200),("WR",5800),("WR",5300),
            ("TE",4200),("WR",4600),("DST",2800)]
+    # Valid positive-control roster: DST plays a separate game from the offense.
+    teams=["AAA","AAA","BBB","AAA","BBB","CCC","DDD","CCC","EEE"]
+    opponents={"AAA":"BBB","BBB":"AAA","CCC":"DDD","DDD":"CCC","EEE":"FFF"}
     players=[
         {"ID":str(i+1),"Name":f"Sample {position} {i}",
          "Position":position,
-         "TeamAbbrev":("AAA" if i in (0,8) or i%2 else "BBB"),
+         "TeamAbbrev":teams[i],
          "Salary":salary,"proj":10.,
-         "opponent":("BBB" if i in (0,8) or i%2 else "AAA")}
+         "opponent":opponents[teams[i]]}
         for i,(position,salary) in enumerate(slots)]
     salary=sum(p["Salary"] for p in players)
     return [{"candidate":{"players":players,"salary":salary},
@@ -79,6 +82,13 @@ class DraftSeparationTests(unittest.TestCase):
         broken=json.loads(json.dumps(self.ranked))
         broken[0]["candidate"]["salary"]+=250
         with self.assertRaisesRegex(ValueError,"Salary mismatch"):
+            snapshot_draft(broken,"fake-slate",42)
+
+    def test_conflicting_offense_dst_still_rejected(self):
+        broken=json.loads(json.dumps(self.ranked))
+        dst=broken[0]["candidate"]["players"][-1]
+        dst.update(TeamAbbrev="BBB",opponent="AAA")
+        with self.assertRaisesRegex(ValueError,"against opposing defense"):
             snapshot_draft(broken,"fake-slate",42)
 
     def test_no_false_release_status(self):
