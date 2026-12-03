@@ -1,0 +1,54 @@
+name: NFL paired QB-tail intelligence and winner forensics
+on:
+  push:
+    branches: [fix/unified-nfl-context-20261202]
+    paths:
+      - 'scripts/audit_nfl_qb_tail_intelligence.py'
+      - '.github/workflows/nfl-qb-tail-intelligence.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  freeze:
+    strategy:
+      fail-fast: false
+      matrix:
+        week: [3, 4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy pandas scipy requests beautifulsoup4 pyarrow fsspec scikit-learn
+      - run: python -u -m scripts.audit_nfl_qb_tail_intelligence --week ${{ matrix.week }} --build --out frozen
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qb-tail-frozen-w${{ matrix.week }}
+          path: frozen/frozen.json
+          if-no-files-found: error
+  grade:
+    needs: freeze
+    strategy:
+      fail-fast: false
+      matrix:
+        week: [3, 4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy pandas scipy requests beautifulsoup4 pyarrow fsspec scikit-learn
+      - uses: actions/download-artifact@v4
+        with:
+          name: qb-tail-frozen-w${{ matrix.week }}
+          path: frozen
+      - run: python -u -m scripts.audit_nfl_qb_tail_intelligence --week ${{ matrix.week }} --frozen frozen/frozen.json --out report
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qb-tail-forensics-w${{ matrix.week }}
+          path: report/report.json
+          if-no-files-found: error
