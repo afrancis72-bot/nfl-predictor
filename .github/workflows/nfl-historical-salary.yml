@@ -1,0 +1,37 @@
+name: NFL historical salary value pilot
+on:
+  push:
+    branches: [fix/unified-nfl-context-20261202]
+    paths:
+      - 'scripts/audit_nfl_historical_salary.py'
+      - 'tests/test_nfl_historical_salary.py'
+      - '.github/workflows/nfl-historical-salary.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: nfl-historical-salary-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy pandas requests
+      - run: python -m unittest discover -s tests -p 'test_nfl_historical_salary.py' -v
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 47029569624
+          pattern: nfl-multiyear-*
+          path: seasons
+      - run: python -m scripts.audit_nfl_historical_salary --artifact-dir seasons --out-dir salary-audit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nfl-historical-salary-audit
+          path: salary-audit/
