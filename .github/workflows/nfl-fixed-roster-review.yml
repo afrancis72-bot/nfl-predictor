@@ -1,0 +1,21 @@
+name: NFL fixed roster review regression
+on:
+  push:
+    branches: [feature/unified-ai2-platform]
+    paths:
+      - 'ai2_nfl_fixed_roster_review.py'
+      - 'tests/test_nfl_fixed_roster_review.py'
+      - '.github/workflows/nfl-fixed-roster-review.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy pandas scipy requests beautifulsoup4
+      - run: python -m compileall -q ai2_nfl_fixed_roster_review.py ai2_nfl_oneclick.py unified_app.py
+      - run: python -m unittest discover -s tests -p test_nfl_fixed_roster_review.py -v

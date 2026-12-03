@@ -50,7 +50,8 @@ def _slate_week(saved_salaries):
 
 def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
                              simulation_mode="existing", availability_context=None,
-                             draft_manual_review=False, draft_role_defense_strength=0.0):
+                             draft_manual_review=False, draft_role_defense_strength=0.0,
+                             retain_review_worlds=False):
     """Build from the salary file; legacy projections argument is ignored."""
     from ai2_nfl_draft_matchup import review_strength, paired_projection_rows, draft_exposure_limit
     role_defense_strength=review_strength(draft_role_defense_strength,draft_manual_review)
@@ -527,6 +528,12 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
         })
     role_risk_exposure=uncertain_role_exposures(observed_role_flags,ranked)
     return {
+        # Session-only opt-in; never included in approval, audit or manifest files.
+        "fixed_roster_review_worlds": (
+            {"ids":players["ID"].astype(str).tolist(),
+             "roster_rows":prepared, "selection":selection_draws,
+             "holdout":evaluation_draws, "seed":seed,
+             "season":season,"week":week} if retain_review_worlds else None),
         "team_environment": research.get("team_environment") or {},
         "snap_role_report": [
             {"Player": p[0], "Team": p[1], "Position": p[2],

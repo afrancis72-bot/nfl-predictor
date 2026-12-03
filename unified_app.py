@@ -336,7 +336,8 @@ else:
                             simulation_mode=nfl_engine_mode,
                             availability_context=new_source_context,
                             draft_manual_review=not release_ready,
-                            draft_role_defense_strength=role_strength)
+                            draft_role_defense_strength=role_strength,
+                            retain_review_worlds=True)
                 # Explicitly describe which current-slate source facts
                 # actually changed player availability / internal receivers.
                 # No changes means no separate engine advantage to claim.
@@ -524,6 +525,34 @@ else:
                     with st.expander("Unavailable or rejected game-day sources"):
                         for issue in status_report["errors"][:20]:
                             st.write(str(issue))
+            with st.expander("Salary Construction Lab — simulate existing lineup CSVs", expanded=False):
+                st.caption("Upload the construction experiment and prior review CSVs together. "
+                           "Exact fixed rosters are scored against the same game worlds; no players "
+                           "are replaced and no approved portfolio is changed. Use a single-seed "
+                           "build (not the 40-entry multi-seed plan).")
+                review_worlds=output_one.get("fixed_roster_review_worlds")
+                if review_worlds is None:
+                    st.info("Run a fresh 15- or 20-lineup single-seed build to retain the scenario matrix.")
+                else:
+                    fixed_uploads=st.file_uploader("Fixed roster review CSVs",type=["csv"],
+                        accept_multiple_files=True,key="nfl_fixed_roster_uploads")
+                    if fixed_uploads:
+                        try:
+                            from ai2_nfl_fixed_roster_review import evaluate_fixed_files, summarize_groups
+                            fixed_rows=evaluate_fixed_files([(f.name,f.getvalue()) for f in fixed_uploads],review_worlds)
+                            st.caption(f"Seed {review_worlds['seed']} · {review_worlds['season']} Week {review_worlds['week']} · "
+                                       "7,000 selection worlds and 3,000 untouched-by-optimizer holdout worlds. "
+                                       "These are model estimates, not actual contest outcomes. "
+                                       "Do not repeatedly tune rosters to the holdout scores.")
+                            st.dataframe(_ai2_pd.DataFrame(summarize_groups(fixed_rows)),hide_index=True,use_container_width=True)
+                            fixed_df=_ai2_pd.DataFrame(fixed_rows)
+                            st.dataframe(fixed_df,hide_index=True,use_container_width=True)
+                            st.download_button("Download fixed roster simulation comparison",
+                                data=fixed_df.to_csv(index=False).encode("utf-8-sig"),
+                                file_name=f"team_ai2_nfl_fixed_roster_review_seed_{review_worlds['seed']}.csv",
+                                mime="text/csv",key="nfl_fixed_roster_review_download",on_click="ignore")
+                        except (ValueError,TypeError,KeyError,UnicodeError) as exc:
+                            st.error(f"Fixed roster review could not be evaluated: {exc}")
             ranked = st.session_state.get("ai2_oneclick_review_ranked") or output_one["ranked"]
             if len(ranked)==40:
                 cover=output_one.get("core_diversification_diagnostics") or {}
