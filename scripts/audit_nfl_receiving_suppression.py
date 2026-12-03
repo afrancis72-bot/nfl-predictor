@@ -16,7 +16,7 @@ def safe(v):
 def mean(v):
     return float(np.asarray(v,dtype=float).mean())
 
-def audit(week,hist,schedule,snaps):
+def audit(week,hist,schedule,snaps,mode='neutral'):
     r.WEEK=week
     raw,digest=r.fetch(r.SALARY_SOURCES[week]);salary,date=r.parse_salary(raw,r.YEAR,week)
     history=r.included_history(hist,r.YEAR,week)
@@ -24,8 +24,12 @@ def audit(week,hist,schedule,snaps):
     prior_snaps=snaps[(snaps.season<r.YEAR)|((snaps.season==r.YEAR)&(snaps.week<week))]
     snap=r.predict_snap_roles(history,prior_snaps,r.YEAR,week,team_environment=env)
     pool,outs,coverage=r.pregame_pool(salary,rates)
+    from ai2_nfl_joint_target_share import pregame_target_profiles
+    options={}
+    if mode in ("team_volume","both"): options["team_pass_env_weight"]=1.
+    if mode in ("other_share","both"): options.update(other_share_profiles=pregame_target_profiles(history,r.YEAR,week,min_games=2),other_share_season=r.YEAR,other_share_week=week)
     players,draws,stats=r.simulate_stat_driven_dfs(pool,rates,n_sims=2000,seed=42,allow_role_proxies=False,
-        out_players=outs,injury_presence={},team_environment=env,snap_profiles=snap)
+        out_players=outs,injury_presence={},team_environment=env,snap_profiles=snap,**options)
     lookup={(r.norm(z.player),canonical_team(z.team),z.position):z for z in rates.itertuples()}
     rows=[];team_rows=[]
     for t in sorted(pool.TeamAbbrev.unique()):
@@ -41,7 +45,7 @@ def audit(week,hist,schedule,snaps):
             "omitted_teammates":other["historical_teammates"],
             "allocated_other_targets":opp["other_target_allocation_budget_pg"],
             "total_target_rate_budget":opp["target_budget_after"],
-            "historical_out_targets_removed":opp["removed_targets_pg"]}
+            "historical_out_targets_removed":opp["removed_targets_pg"],"measured_other_share":stats.get("__MEASURED_OTHER_SHARE__|"+t)}
         team_rows.append(ts)
     tm={z["team"]:z for z in team_rows}
     hist_current=history[history.season.eq(r.YEAR)].copy()
@@ -70,18 +74,38 @@ def audit(week,hist,schedule,snaps):
             "after_snap_and_redistribution_target_rate":op["active_target_rates_pg"].get(z.Name),
             "snap_detail":snap_detail,"team_context":tm[z.TeamAbbrev]})
     # No actual week data used in diagnostics or forecasts.
-    return {"week":week,"coverage":coverage,"players":rows,"teams":team_rows}
+    return {"week":week,"mode":mode,"coverage":coverage,"players":rows,"teams":team_rows}
 
 def main():
     hist,schedule,snaps,manifest=r.load_sources(r.YEAR)
-    reports=[audit(w,hist,schedule,snaps) for w in (3,4)]
+    reports=[audit(w,hist,schedule,snaps,m) for w in (3,4) for m in ("neutral","team_volume","other_share","both")]
+    # Grade only after all pregame forecasts are built. Match identical
+    # observed player rows, never impute missing player appearances.
+    actual=r.included_history(hist,r.YEAR,5)
+    actual=actual[actual.season.eq(r.YEAR)&actual.week.isin([3,4])].copy()
+    actual["_name"]=actual.player_name.map(_norm_name);actual["_team"]=actual.recent_team.map(canonical_team)
+    lookup={}
+    for z in actual.to_dict("records"):
+        k=(int(z["week"]),z["_name"],z["_team"],str(z["position"]).upper())
+        lookup.setdefault(k,[]).append(z)
+    for a in reports:
+        for z in a["players"]:
+            m=lookup.get((a["week"],_norm_name(z["name"]),z["team"],z["position"]),[])
+            if len(m)!=1:continue
+            z["actual_components"]={k:safe(m[0].get(k)) for k in z["components"]}
+        cohort=[z for z in a["players"] if z["position"] in ("WR","TE") and z.get("actual_components") and all(v is not None for v in z["actual_components"].values())]
+        metrics={}
+        for k in ("targets","receptions","receiving_yards","receiving_tds"):
+            obs=np.asarray([z["actual_components"][k] for z in cohort]);pred=np.asarray([z["components"][k]["simulated"] for z in cohort])
+            metrics[k]={"n":len(obs),"actual_mean":float(obs.mean()),"predicted_mean":float(pred.mean()),"mae":float(abs(obs-pred).mean())}
+        print("PAIRED",json.dumps({"week":a["week"],"mode":a["mode"],"metrics":metrics},allow_nan=False))
     out=Path("report");out.mkdir(exist_ok=True)
     (out/"receiver.json").write_text(json.dumps({"reports":reports,"sources":manifest},allow_nan=False,default=lambda v:v.item(),indent=2))
     for a in reports:
         print("WEEK",a["week"],"RECEIVERS",len(a["players"]))
         for z in a["players"]:
             if z["name"] in ("Garrett Wilson","Kenyon Sadiq","CeeDee Lamb","T.J. Hockenson","Emanuel Wilson"):
-                print("TRACE",json.dumps(dict(week=a["week"],**z),allow_nan=False,default=lambda v:v.item()))
+                print("TRACE",json.dumps(dict(week=a["week"],mode=a["mode"],**z),allow_nan=False,default=lambda v:v.item()))
         print("SUMMARY",json.dumps({"week":a["week"],"mean_history_targets":float(np.mean([z["components"]["targets"]["history"] for z in a["players"] if z["position"] in ("WR","TE")])),
           "mean_sim_targets":float(np.mean([z["components"]["targets"]["simulated"] for z in a["players"] if z["position"] in ("WR","TE")]))}))
 if __name__=="__main__":main()

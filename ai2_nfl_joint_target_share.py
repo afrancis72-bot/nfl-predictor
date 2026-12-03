@@ -12,7 +12,7 @@ from ai2_nfl_auto_baselines import _norm_name
 
 SOURCE="nflverse prior completed same-team target/attempt observations"
 
-def pregame_target_profiles(history,season,week,window=6):
+def pregame_target_profiles(history,season,week,window=6,*,min_games=3):
     h=included_history(history,season,week)
     h=h[h.season.eq(season)].copy()
     h["team_key"]=h.recent_team.map(canonical_team)
@@ -34,7 +34,7 @@ def pregame_target_profiles(history,season,week,window=6):
             rows.append({"season":int(yr),"week":int(wk),"attempts":attempts,
                          "targets":targets,"unattributed":attempts-assigned})
         rows=rows[-window:]
-        if len(rows)>=3:
+        if len(rows)>=min_games:
             out[team]={"source":SOURCE,"season":int(season),"week":int(week),"games":rows}
     return out
 
@@ -108,3 +108,47 @@ def reconcile_target_share(active,other,names,profile,*,season,week,strength=.7)
                  measured_omitted_share=float(omitted),measured_unattributed_share=float(unattributed),
                  joint_games=len(joint),budget_after=float(new_a.sum()+new_other))
     return new_a,new_other,audit
+
+
+def reconcile_other_share(active,other,names,profile,*,season,week):
+    """Use a common team-game denominator for omitted receivers and unassigned
+    attempts. Preserve named relative roles, team attempts, and uncertainty.
+    Distinct from the prior joint named-share experiment. Only caller may
+    enable this in a pregame experiment without concurrent OUT redistribution.
+    """
+    a=np.asarray(active,float)
+    total=float(a.sum()+other)
+    if a.ndim!=1 or len(a)!=len(names) or not np.isfinite(a).all() or (a<0).any() or not np.isfinite(other) or other<0 or total<=0:
+        raise ValueError("Invalid opportunity budget")
+    base=float(other/total)
+    audit={"status":"no_profile","before_other_share":base,"after_other_share":base,"source":SOURCE}
+    if not profile:return a,other,audit
+    if profile.get("source")!=SOURCE or (profile.get("season"),profile.get("week"))!=(int(season),int(week)):
+        raise ValueError("Wrong pregame receiving evidence")
+    keys=[_norm_name(n) for n in names]
+    if len(keys)!=len(set(keys)):raise ValueError("Ambiguous receiver identity")
+    named=set(keys)
+    core={k for k,v in zip(keys,a) if v/total>=.08}
+    rows=profile["games"]
+    stamps=[(row["season"],row["week"]) for row in rows]
+    if len(stamps)!=len(set(stamps)) or any(s>=(season,week) for s in stamps):raise ValueError("Invalid receiving history date")
+    matched=[]
+    for i,row in enumerate(rows):
+        attempts=float(row["attempts"]); vals=row["targets"]; residual=float(row["unattributed"])
+        if not np.isfinite(attempts) or attempts<=0 or residual<0 or not np.isfinite(residual) or any(not np.isfinite(v) or v<0 for v in vals.values()) or not np.isclose(sum(vals.values())+residual,attempts):
+            raise ValueError("Invalid team receiving accounting")
+        if core and len(core.intersection(vals))>=.7*len(core):
+            matched.append((.85**(len(rows)-1-i),attempts,residual+sum(v for k,v in vals.items() if k not in named)))
+    if len(matched)<2 or a.sum()<=0:
+        audit["status"]="insufficient_joint_core"
+        return a,other,audit
+    observed=sum(w*v for w,_,v in matched)/sum(w*n for w,n,_ in matched)
+    reliability=len(matched)/(len(matched)+4.)
+    # Shrink toward the previous forecast; cap movement at 10 percentage points.
+    revised=float(np.clip(base+np.clip(reliability*(observed-base),-.10,.10),0.,1.))
+    next_other=revised*total
+    next_active=a*((total-next_other)/a.sum())
+    if not np.isclose(next_active.sum()+next_other,total,rtol=0,atol=1e-7):
+        raise ValueError("Receiving budget not conserved")
+    audit.update(status="applied",observed_other_share=float(observed),after_other_share=revised,matched_team_games=len(matched),budget=total)
+    return next_active,next_other,audit

@@ -284,7 +284,8 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                              empirical_world_mode='off',empirical_world_profile=None,
                              empirical_world_season=None,empirical_world_week=None,
                              player_distribution_mode='off',player_distribution_profile=None,
-                             player_distribution_season=None,player_distribution_week=None):
+                             player_distribution_season=None,player_distribution_week=None,
+                             other_share_profiles=None,other_share_season=None,other_share_week=None):
     """Return (sim_players, dk_points, stat_draws).
 
     rates is the pregame player baseline produced by props_data.make_rates().
@@ -292,6 +293,8 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
     attempts and score +1 for the opposing DST. Turnovers, TDs and points allowed
     are also shared between offense and DST.
     """
+    if other_share_profiles is not None and (joint_target_strength or wr_role_strength or other_share_season is None or other_share_week is None):
+        raise ValueError('Measured OTHER share requires dated evidence and cannot stack target-share experiments')
     if player_distribution_mode not in ('off','workload','conversion','both'):
         raise ValueError("Unknown player distribution mode")
     if player_distribution_mode!='off':
@@ -929,6 +932,19 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                 if not np.isclose(target_rates.sum()+leftover,post_target_budget,
                                   rtol=0.,atol=1e-7):
                     raise ValueError("WR role candidate changed total receiving opportunity")
+            if other_share_profiles is not None:
+                from ai2_nfl_joint_target_share import reconcile_other_share
+                from ai2_nfl_matchups import canonical_team
+                if missing_t<=0:
+                    target_rates,leftover,other_share_diag=reconcile_other_share(
+                        target_rates,leftover,list(skill["Name"].astype(str)),
+                        other_share_profiles.get(canonical_team(team)),
+                        season=other_share_season,week=other_share_week)
+                else:
+                    other_share_diag={"status":"skipped_confirmed_absence_redistribution"}
+                stat_draws[f"__MEASURED_OTHER_SHARE__|{team}"]=other_share_diag
+                if not np.isclose(target_rates.sum()+leftover,post_target_budget,rtol=0,atol=1e-7):
+                    raise ValueError("Measured OTHER share changed total target budget")
             if joint_target_strength:
                 from ai2_nfl_joint_target_share import reconcile_target_share
                 from ai2_nfl_matchups import canonical_team
