@@ -1,6 +1,6 @@
 import unittest
 import numpy as np
-from ai2_nfl_claude_candidates import optimize_slot_lineup
+from ai2_nfl_claude_candidates import optimize_slot_lineup, qb_tail_scores
 from ai2_nfl_lineup import check_classic_lineup
 
 class ClaudeCandidateTests(unittest.TestCase):
@@ -18,3 +18,12 @@ class ClaudeCandidateTests(unittest.TestCase):
         self.assertNotIn(10,chosen)
         self.assertNotIn(11,chosen)
         self.assertFalse(1 in chosen and 9 in chosen)
+        anchored=optimize_slot_lineup(pool,np.array([10.]*9+[100.,100.,100.]),anchor_qb=0,time_limit=5)
+        self.assertIsNotNone(anchored)
+        self.assertIn(0,anchored)
+        with self.assertRaises(ValueError): optimize_slot_lineup(pool,np.ones(len(pool)),anchor_qb=1)
+
+    def test_joint_qb_tail_preserves_receiver_worlds(self):
+        draws=np.array([[1.,0.,100.]]*9+[[40.,45.,0.]])
+        np.testing.assert_allclose(qb_tail_scores(draws,0),[40.,45.,0.])
+        with self.assertRaises(ValueError): qb_tail_scores(draws,3)
