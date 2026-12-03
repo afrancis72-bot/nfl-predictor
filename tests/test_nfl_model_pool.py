@@ -60,6 +60,13 @@ class ModelPoolTests(unittest.TestCase):
         from ai2_nfl_role_evidence import player_opportunity_evidence
         player=draft_pool.loc[draft_pool.Name.eq("Receiver WR")].iloc[0].to_dict()
         self.assertTrue(player_opportunity_evidence(player)[0])
+        base.loc[base.ID.eq("1"),"current_status"]="Q"
+        conditional,_,outs,audit=create_observed_model_pool(intel,draft_role_first=True)
+        qb=conditional.loc[conditional.ID.eq("1")].iloc[0].to_dict()
+        self.assertTrue(qb["conditional_qb_active"])
+        self.assertFalse(player_opportunity_evidence(qb)[0])
+        self.assertNotIn("Dallas QB",[z["player"] for z in outs])
+        self.assertIn("Conditional QB active forecast",next(z["Pool reason"] for z in audit["player_pool_coverage"] if z["ID"]=="1"))
 
 if __name__=="__main__":
     unittest.main()
