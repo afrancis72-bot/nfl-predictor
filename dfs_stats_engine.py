@@ -295,7 +295,7 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
     if player_distribution_mode not in ('off','workload','conversion','both'):
         raise ValueError("Unknown player distribution mode")
     if player_distribution_mode!='off':
-        from ai2_nfl_player_distributions import validate_profile,team_profile,scenario_shares,conversion_weights,key
+        from ai2_nfl_player_distributions import validate_profile,team_profile,scenario_shares,conversion_weights,key as player_distribution_key
         if player_distribution_season is None or player_distribution_week is None:
             raise ValueError("Player distributions require dated pregame evidence")
         validate_profile(player_distribution_profile,player_distribution_season,player_distribution_week)
@@ -970,7 +970,7 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
             tprob=np.append(np.maximum(target_rates,0),leftover); tprob=tprob/tprob.sum()
             if player_distribution_mode!='off':
                 individual_data=team_profile(player_distribution_profile,team)
-                individual_keys=[key(p['Name'],p['Position']) for _,p in skill.iterrows()]
+                individual_keys=[player_distribution_key(p['Name'],p['Position']) for _,p in skill.iterrows()]
                 individual_rng=np.random.default_rng(int.from_bytes(hashlib.sha256(
                     f"{seed}|{game}|{team}|individual-distributions".encode()).digest()[:8],"little"))
                 individual_audit={'mode':player_distribution_mode,'source':player_distribution_profile['source'],
@@ -993,7 +993,7 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
             cbase=np.append(np.maximum(carry_rates,0),[max(qb_carry,0),carry_other])
             cprob=cbase/cbase.sum()
             if player_distribution_mode!='off':
-                individual_rush_keys=individual_keys+[key(qname,'QB')]
+                individual_rush_keys=individual_keys+[player_distribution_key(qname,'QB')]
             if player_distribution_mode in ('workload','both'):
                 scenario_c,cdiag=scenario_shares(cprob,rushes,individual_rush_keys,individual_data,'rushing',individual_rng)
                 individual_audit['rushing_workload']=cdiag
