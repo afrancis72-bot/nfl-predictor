@@ -18,7 +18,8 @@ ACT="actual_partial_dk"
 HIST="history_mean_partial_dk"
 MEAN="simulated_mean_dk"
 P90="simulated_p90_dk"
-SOURCE_COMMIT="dc776647923983b8bdc8730608b4a64e84db0a10"
+# Exact checkout of the successful pull-request replay, not branch head.
+SOURCE_COMMIT="79153fddfaa68dcefdc78fc50592f2930652232e"
 SOURCE_RUN=47029569624
 
 def load(root):
@@ -30,7 +31,7 @@ def load(root):
         if (report["year"]!=year or report["weeks"]!=weeks or
             report["family"]!="player-distributions" or report["commit"]!=SOURCE_COMMIT
             or report["n_sims"]!=400 or set(report["models"])!=set(ARMS)):
-            raise ValueError(f"Unexpected replay provenance {year}")
+            raise ValueError(f"Unexpected replay provenance {year}: {report.get('commit')}, {report.get('family')}, {report.get('n_sims')}, {report.get('weeks')}")
         provenance.append({"year":year,"commit":report["commit"],
             "scheduled_games":report["models"]["neutral"]["scheduled_completed_games"],
             "simulated_games":report["models"]["neutral"]["simulated_games"]})
