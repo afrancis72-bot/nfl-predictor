@@ -4,6 +4,8 @@ on:
     branches: [fix/unified-nfl-context-20261202]
     paths:
       - 'ai2_nfl_player_distributions.py'
+      - 'dfs_stats_engine.py'
+      - 'scripts/backtest_nfl_player_dk_means.py'
       - 'tests/test_nfl_player_distributions.py'
       - 'scripts/backtest_nfl_multiyear.py'
       - '.github/workflows/nfl-player-distributions.yml'
@@ -11,6 +13,8 @@ on:
     branches: [feature/unified-ai2-platform]
     paths:
       - 'ai2_nfl_player_distributions.py'
+      - 'dfs_stats_engine.py'
+      - 'scripts/backtest_nfl_player_dk_means.py'
       - 'tests/test_nfl_player_distributions.py'
       - '.github/workflows/nfl-player-distributions.yml'
   workflow_dispatch:
