@@ -277,7 +277,7 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                              football_universe_target_week=None,
                              football_availability_snapshot=None,
                              football_availability_as_of_utc=None,
-                             draft_personnel=False):
+                             draft_personnel=False, role_channel_ledger=None):
     """Return (sim_players, dk_points, stat_draws).
 
     rates is the pregame player baseline produced by props_data.make_rates().
@@ -286,6 +286,19 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
     are also shared between offense and DST.
     """
     out_players=out_players or []
+    # Rebuild path: apply role evidence at the final stat-allocation stage,
+    # not to the historical rates that snap and team reconciliation overwrite.
+    role_effects={}
+    for row in role_channel_ledger or []:
+        key=(_clean_name(row["player"]),_team(row["team"]),_team(row["opponent"]))
+        if key in role_effects:
+            raise ValueError("Duplicate final-stage role defense effect")
+        factors=row["factor_by_stat_channel"]
+        if any(not np.isfinite(v) or not .82<=v<=1.18 for v in factors.values()):
+            raise ValueError("Role defensive factor outside validated bounds")
+        role_effects[key]=factors
+    def role_factor(name,team,opponent,channel):
+        return role_effects.get((_clean_name(name),team,opponent),{}).get(channel,1.)
     if draft_personnel:
         from ai2_nfl_draft_personnel import shrink_efficiency, personnel_factors, availability_masks, scenario_allocation
     # Research knob: exactly .5 reproduces the existing released forecast.
@@ -604,6 +617,8 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                     +team_pass_env_weight*float(env['expected_pass_attempts']),18.,48.))
             else:
                 pass_pg=team_pass_baseline
+            if role_effects:
+                pass_pg=float(np.clip(pass_pg*role_factor(qname,team,opp,"pass_attempts"),18.,48.))
             stat_draws[f'__TEAM_PASS_BASELINE__|{team}']={
                 'rostered_qb_available':qb_eligible,
                 'historical_qb_count':int(len(historical_qbs)),
@@ -879,6 +894,22 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                 if not np.isclose(target_rates.sum()+leftover,post_target_budget,
                                   rtol=0.,atol=1e-7):
                     raise ValueError("WR role candidate changed total receiving opportunity")
+            if role_effects and len(skill):
+                # Redistribute existing shares AFTER snaps, injuries and role allocation.
+                # Preserve the named/OTHER total; do not manufacture plays.
+                def reweight(values, other, channel):
+                    old=float(values.sum())
+                    adjusted=values*np.array([role_factor(p["Name"],team,opp,channel)
+                                              for _,p in skill.iterrows()])
+                    total=float(adjusted.sum()+other)
+                    if total<=0:
+                        return values,other
+                    scale=(old+other)/total
+                    return adjusted*scale,other*scale
+                target_rates,leftover=reweight(target_rates,leftover,"targets")
+                carry_rates,carry_other=reweight(carry_rates,carry_other,"carries")
+                if not np.isclose(target_rates.sum()+leftover,post_target_budget,atol=1e-7,rtol=0) or not np.isclose(carry_rates.sum()+carry_other,post_carry_budget,atol=1e-7,rtol=0):
+                    raise ValueError("Role defense changed team opportunity budget")
             stat_draws[f'__OPPORTUNITY__|{team}']={
                 'target_budget_before':pre_target_budget,
                 'target_budget_after':post_target_budget,
@@ -936,7 +967,7 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                 z=rr[j]; tt=targ[:,j]
                 tr=max(_safe(z.get('targets_pg') if z is not None else np.nan,0),.1)
                 recpg=_safe(z.get('receptions_pg') if z is not None else np.nan,tr*.62)
-                catch_rate=float(np.clip(recpg/tr,.18,.92)); recs=rng.binomial(tt,catch_rate)
+                catch_rate=float(np.clip(recpg/tr*role_factor(p['Name'],team,opp,'catch_rate'),.18,.92)); recs=rng.binomial(tt,catch_rate)
                 ypr=max(2.0,_safe(z.get('receiving_yards_pg') if z is not None else np.nan,recpg*9.5)/max(recpg,.1))
                 recyd=np.where(recs>0,rng.gamma(np.maximum(recs,1)*2.2,ypr/2.2)*rng.lognormal(-.5*.14**2,.14,ns),0.)
                 cc=carr[:,j]
@@ -948,7 +979,7 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                     stat_draws.setdefault("__DRAFT_RUSH_EFFICIENCY__",[]).append({"player":str(p["Name"]),"team":team,"raw_ypc":float(raw_ypc),"shrunk_ypc":float(ypc),"prior_ypc":4.3,"prior_carries":40,"calibrated":False})
                 rushyd=np.where(cc>0,rng.normal(cc*ypc,np.sqrt(np.maximum(cc,1))*max(1.8,abs(ypc)*.75),ns),0.)
                 if str(p["Position"])=="RB":
-                    rushyd*=defense_factors[j]*rush_eff[j]
+                    rushyd*=defense_factors[j]*rush_eff[j]*role_factor(p['Name'],team,opp,'rush_ypc')
                 player_rec[j]=(tt,recs,recyd); player_rush[j]=(cc,rushyd)
                 team_rec_yd+=recyd; team_comp+=recs
 
@@ -1020,7 +1051,13 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                 player_rec[j]=(player_rec[j][0],player_rec[j][1],new_yd)
                 team_rec_yd+=new_yd-old_yd
 
-            if component_strength and (pass_eff != 1.0 or
+            if role_effects:
+                # Apply QB efficiency to the shared yard total, and receiver
+                # YPT as relative shares within that budget (no double counting).
+                pass_eff*=role_factor(qname,team,opp,"pass_ypa")
+                recv_eff=[f*role_factor(p["Name"],team,opp,"receive_ypt")
+                          for f,(_,p) in zip(recv_eff,skill.iterrows())]
+            if (component_strength or role_effects) and (pass_eff != 1.0 or
                                        any(f != 1.0 for f in recv_eff)):
                 # Apply defense-induced QB pass YPA exactly once to the shared
                 # team passing yardage total. Reweight individual receiver YPT
