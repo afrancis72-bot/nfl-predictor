@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import hashlib
 from injury_opportunity import redistribute
-from ai2_nfl_game_market import market_tds_prior
+from ai2_nfl_game_market import market_tds_prior, team_market_tds
 from ai2_nfl_receiving_tds import receiving_td_factors
 from ai2_nfl_defensive_efficiency import matchup_yard_multiplier
 from ai2_nfl_sim_component_factors import validated_component_lookup, component_factor
@@ -522,6 +522,18 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                            game_scoring_priors[gteams[0]])
                 script_center=float(np.clip(.40*margin_td,-.85,.85))
                 script=script+script_center
+        # Source-grounded spread informs the same shared game-script shock
+        # used by both teams. Positive script means more trailing-team passes.
+        game_market=market_game_totals.get(tuple(sorted(gteams))) or {}
+        market_team_points=game_market.get("team_points") or {}
+        if market_weight and market_team_points:
+            if set(market_team_points)!=set(gteams) or not str(game_market.get("source") or "").startswith("nflverse schedules sourced pregame"):
+                raise ValueError("Invalid sourced market team points")
+            # Experimental 0.10 script SD per spread point, capped at 1 SD.
+            market_center=float(np.clip(.10*(float(market_team_points[gteams[1]])-float(market_team_points[gteams[0]])),-1.,1.))
+            blended_center=(1-market_weight)*script_center+market_weight*market_center
+            script=script+(blended_center-script_center)
+            script_center=blended_center
         # Research-only common-random-numbers A/B: isolate team sampling so
         # changed WR target draws cannot alter the opposing team's pass volume.
         # Both baseline and candidate use this same schedule in the paired study.
@@ -1058,8 +1070,12 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                 if not str(market_info.get("source") or "").startswith(
                         "nflverse schedules sourced pregame"):
                     raise ValueError("Market weight requires actual nflverse pregame source")
-                expected_td=market_tds_prior(expected_td,fg_mean,market_line,
-                                             weight=market_weight)
+                if market_team_points:
+                    expected_td=team_market_tds(expected_td,fg_mean,market_team_points[team],
+                                                weight=market_weight)
+                else:
+                    expected_td=market_tds_prior(expected_td,fg_mean,market_line,
+                                                 weight=market_weight)
             # Tie touchdown opportunities to the *same simulated offensive plays*.
             # A binomial draw avoids the independent Poisson tail that previously
             # produced 10-11 offensive TDs while keeping a plausible high-scoring tail.
@@ -1094,6 +1110,8 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                     script_center if ti==0 else -script_center),
                 'expected_offensive_tds':float(expected_td),
                 'market_total_line':market_line,
+                'market_implied_team_points':market_team_points.get(team),
+                'market_spread_used':bool(market_weight and market_team_points),
                 'market_weight':float(market_weight) if market_line is not None else 0.,
                 'market_scored':bool(market_weight and market_line is not None),
                 'td_probability_per_team_play':float(np.mean(td_probability)),
