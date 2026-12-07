@@ -60,7 +60,7 @@ def collect_automatic_baselines(salaries, season, week, *, history=None, injury_
     baseline["model_candidate"] = (baseline["match_status"].eq("matched")
                                    & ~baseline["excluded_for_status"]
                                    & ~baseline["requires_injury_review"])
-    rates = make_rates(history, season, week)
+    rates = make_rates(history, season, week, prior_seasons=0, current_team_only=True)
     team_environment = predict_team_environment(history, season, week)
     snap_profiles = {}
     snap_issue = None
