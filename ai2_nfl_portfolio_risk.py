@@ -155,3 +155,40 @@ def portfolio_combination_violations(rosters):
         counts = Counter(sig for other in keys for sig in combinations(other, size))
         violations.extend((sig, n, cap) for sig,n in counts.items() if n > cap)
     return violations
+
+
+def injury_stress_report(ranked, minimum_exposure=2):
+    """Deterministic zero-score stress scenario, not an injury forecast."""
+    from collections import Counter
+    appearances = Counter()
+    names = {}
+    rosters = []
+    for item in ranked:
+        roster = {str(p["ID"]): p for p in item["candidate"]["players"]
+                  if str(p.get("Position","")).upper() != "DST"}
+        rosters.append(roster)
+        appearances.update(roster.keys())
+        names.update({key: str(p.get("Name",key)) for key,p in roster.items()})
+    results = []
+    for key, count in appearances.items():
+        if count < minimum_exposure:
+            continue
+        overlap = Counter(other for roster in rosters if key in roster
+                          for other in roster if other != key)
+        affected = [i+1 for i,roster in enumerate(rosters) if key in roster]
+        stressed = []
+        for i in affected:
+            item = ranked[i-1]
+            forecast = _finite(rosters[i-1][key].get("proj"))
+            stressed.append({"lineup": i, "mean_minus_player_mean":
+                             round(float(item["simulated_mean"])-forecast,2)
+                             if forecast is not None else None})
+        results.append({"player_id":key,"player":names[key],
+                        "affected_lineups":affected,"affected_count":count,
+                        "unaffected_lineups":len(rosters)-count,
+                        "coexposures":[{"player":names[other],"affected":n,
+                                        "total":appearances[other],
+                                        "unaffected":appearances[other]-n}
+                                       for other,n in overlap.most_common()],
+                        "zero_score_sensitivity":stressed})
+    return sorted(results,key=lambda x:(-x["affected_count"],x["player"]))
