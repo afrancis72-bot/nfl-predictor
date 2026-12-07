@@ -71,10 +71,16 @@ class AdapterTests(unittest.TestCase):
                 role_defense_assignments=ranks, role_defense_strength=1.,
                 role_defense_target_season=2026,
                 role_defense_target_week=11)
+        # Rebuild strength 1.0 must leave historical inputs unchanged and
+        # pass a single validated factor to the final allocation stage.
         adjusted=engine.call_args.args[1]
         self.assertAlmostEqual(
             float(adjusted.loc[adjusted.player=="Example RB","carries_pg"].iloc[0]),
-            13.2)
+            12.)
+        effects=engine.call_args.kwargs["role_channel_ledger"]
+        self.assertEqual(len(effects),1)
+        self.assertEqual(effects[0]["player"],"Example RB")
+        self.assertAlmostEqual(effects[0]["factor_by_stat_channel"]["carries"],1.10)
         self.assertAlmostEqual(float(originals.iloc[1].carries_pg),12.)
         self.assertEqual(ledger["__ROLE_DEFENSE_STAT_CHANNELS__"]["adjusted_players"],1)
         self.assertFalse(ledger["__ROLE_DEFENSE_STAT_CHANNELS__"][
