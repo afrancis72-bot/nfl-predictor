@@ -181,7 +181,8 @@ def collect_automatic_baselines(salaries, season, week, *, history=None, injury_
     role_stat_profiles = pd.DataFrame()
     try:
         role_stat_profiles, _ = role_channel_profiles(
-            history, season, week)
+            history, season, week, current_season_only=True,
+            single_reliability=True, shrink_games=5., shrink_opportunities=45.)
     except (KeyError, ValueError, TypeError, IndexError) as exc:
         # Explicit non-application: a failed history/role join is NOT proof
         # of a favorable defensive matchup.
