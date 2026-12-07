@@ -1,0 +1,30 @@
+name: NFL rebuild historical comparison
+on:
+  push:
+    branches: [feature/unified-ai2-platform]
+    paths:
+      - 'scripts/backtest_nfl_rebuild_comparison.py'
+      - '.github/workflows/nfl-rebuild-historical-comparison.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy pandas scipy requests pyarrow beautifulsoup4 fsspec scikit-learn
+      - name: Run historical player forecast comparison
+        env:
+          PYTHONPATH: .
+        run: python -m scripts.backtest_nfl_rebuild_comparison
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nfl-rebuild-historical-comparison
+          path: nfl_rebuild_replay/
+          if-no-files-found: warn
