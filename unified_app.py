@@ -403,6 +403,9 @@ else:
                     "player_pool_coverage":output_one.get("audit",{}).get("player_pool_coverage",[]),
                     "redzone_intelligence":output_one.get("redzone_intelligence",{}),
                     "paired_matchup_projections":output_one.get("paired_matchup_projections",[]),
+                    "market_scoring_report":output_one.get("market_scoring_report",{}),
+                    "paired_market_projections":output_one.get("paired_market_projections",[]),
+                    "portfolio_injury_stress":output_one.get("portfolio_injury_stress",[]),
                     "approved_lineups_untouched":True,
                     "portfolio_mode":(
                         "BENTLEY_CERTIFIED" if release_ready
@@ -773,9 +776,23 @@ else:
                 if output_one.get("snap_feed_issue"):
                     st.warning("Snap feed unavailable or incomplete: " +
                                str(output_one["snap_feed_issue"]))
-                st.warning("Opponent defensive research, weather, market spreads, route running "
-                           "and projected ownership remain unconnected to scoring. "
-                           "These are not silently assumed to be modeled.")
+                market=output_one.get("market_scoring_report") or {}
+                if market.get("games_with_market"):
+                    st.markdown("**Market-informed scoring and game script (experimental)**")
+                    st.caption(f"Coverage: {market['games_with_market']}/{market['simulated_games']} games; "
+                               f"provisional market weight {market['weight']:.0%}. Not independently calibrated.")
+                    st.dataframe(_ai2_pd.DataFrame([
+                        {"Away":row["away"],"Home":row["home"],"Game total":row["total_points"],
+                         "Home margin":row["home_margin"],"Away implied points":row["team_points"][row["away"]],
+                         "Home implied points":row["team_points"][row["home"]],
+                         "Retrieved UTC":row["retrieved_utc"]} for row in market["records"]
+                    ]),hide_index=True,use_container_width=True)
+                if market.get("source_issue") or market.get("missing_games"):
+                    st.warning("Market coverage incomplete: "+str(market.get("source_issue") or "")+
+                               " Missing games: "+", ".join(market.get("missing_games",[]))+
+                               ". These games use historical scoring, not fabricated lines.")
+                st.caption("Weather, route running and projected ownership remain unconnected to scoring. "
+                           "Opponent-role scoring and market forecasts require independent validation.")
                 injury_rows = output_one.get("injury_context_report") or []
                 if injury_rows:
                     st.markdown("**Injury adjustment · already reflected versus newly available opportunity**")
@@ -965,6 +982,12 @@ else:
                     paired_frame=_ai2_pd.DataFrame(paired)
                     st.dataframe(paired_frame,hide_index=True,use_container_width=True)
                     st.download_button("Download paired forecasts for postgame audit",paired_frame.to_csv(index=False).encode("utf-8-sig"),"ai2_nfl_paired_matchup_forecasts.csv","text/csv",key="nfl_paired_matchup_forecast_csv")
+                market_pairs=output_one.get("paired_market_projections") or []
+                if market_pairs:
+                    st.markdown("**Same-seed market versus no-market forecasts**")
+                    market_frame=_ai2_pd.DataFrame(market_pairs)
+                    st.dataframe(market_frame,hide_index=True,use_container_width=True)
+                    st.download_button("Download paired market forecasts",market_frame.to_csv(index=False).encode("utf-8-sig"),"ai2_nfl_paired_market_forecasts.csv","text/csv",key="nfl_paired_market_forecast_csv")
                 stats_profiles=output_one.get("opponent_role_stat_profiles") or []
                 if stats_profiles:
                     with st.expander("Underlying defense x role x stat evidence"):
@@ -1088,7 +1111,7 @@ else:
                 st.subheader("Quarterback exposure and stack scripts")
                 st.dataframe(_ai2_pd.DataFrame(diversity["lineup_scripts"]),
                              hide_index=True, use_container_width=True)
-                st.caption("High overlap is a risk/return decision, not automatically a defect. Game totals, market ownership and receiver coverage matchups are not yet validated inputs to this optimizer.")
+                st.caption("High overlap is a risk/return decision, not automatically a defect. Game totals may inform simulated scoring; market ownership and receiver coverage matchups are not validated inputs.")
                 st.markdown("**QB candidate-to-final decision audit**")
                 qb_report = output_one.get("qb_selection_audit") or []
                 qb_stats = output_one.get("qb_selection_diagnostics") or {}
