@@ -17,7 +17,7 @@ from ai2_nfl_export import export_classic_candidates
 
 
 class PortfolioIntegrationTests(unittest.TestCase):
-    def test_twenty_legal_entries_and_exposure_in_export(self):
+    def test_infeasible_twenty_entries_fail_without_relaxing_value_cap(self):
         rng = random.Random(17)
         pool = []
         for position, n in (("QB", 12), ("RB", 28), ("WR", 40),
@@ -49,6 +49,28 @@ class PortfolioIntegrationTests(unittest.TestCase):
         candidates.sort(key=lambda c: c["projected_points"], reverse=True)
         candidates = candidates[:120]
         draws = np.random.default_rng(5).normal(15, 8, (10000, len(pool))).clip(0)
+        # Every roster needs a TE, but this slate has only sixteen TEs,
+        # each priced below $5,500 and capped at one appearance.
+        with self.assertRaises(ValueError):
+            select_simulated_portfolio(candidates, pd.DataFrame(pool),
+                                       draws, count=20, max_exposure=0.35)
+
+    def test_twenty_diverse_legal_entries_and_exposure_in_export(self):
+        pool, candidates = [], []
+        positions = ("QB", "RB", "RB", "WR", "WR", "WR", "WR", "TE", "DST")
+        salaries = {"QB":7000,"RB":6500,"WR":5500,"TE":4800,"DST":3000}
+        for i in range(20):
+            roster = []
+            for j, position in enumerate(positions):
+                p = {"ID":str(len(pool)+1),"Name":f"Player{i}-{j}",
+                     "Position":position,"TeamAbbrev":f"T{(i+j)%24:02d}",
+                     "opponent":"ZZZ","Salary":salaries[position],
+                     "opportunity_verified":True,"projection_source":"fixture","proj":15.}
+                roster.append(p)
+                pool.append(p)
+            candidates.append({"players":roster,"salary":sum(p["Salary"] for p in roster),
+                               "projected_points":135.})
+        draws = np.full((10000,len(pool)),15.)
         selected = select_simulated_portfolio(candidates, pd.DataFrame(pool),
                                                draws, count=20, max_exposure=0.35)
         self.assertEqual(len(selected), 20)
