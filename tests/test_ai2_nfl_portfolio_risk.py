@@ -32,11 +32,11 @@ class PortfolioRiskRegression(unittest.TestCase):
         self.assertEqual(maximum_player_appearances(wr, 50, .28), 14)
         self.assertEqual(maximum_player_appearances(wr, 20, .28), 5)
 
-    def test_seven_shared_players_is_a_conflict(self):
+    def test_five_shared_players_is_a_conflict(self):
         a=[{"ID":str(i)} for i in range(9)]
-        b=[{"ID":str(i)} for i in list(range(7))+["9","10"]]
-        c=[{"ID":str(i)} for i in list(range(6))+["9","10","11"]]
-        self.assertEqual(MAX_SHARED_PLAYERS,6)
+        b=[{"ID":str(i)} for i in list(range(5))+["9","10","11","12"]]
+        c=[{"ID":str(i)} for i in list(range(4))+["13","14","15","16","17"]]
+        self.assertEqual(MAX_SHARED_PLAYERS,4)
         self.assertEqual(overlap_conflicts(b, [[str(i) for i in range(9)]]),1)
         self.assertEqual(overlap_conflicts(c, [[str(i) for i in range(9)]]),0)
         groups=overlap_groups([
