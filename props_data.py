@@ -137,6 +137,11 @@ def make_rates(history, target_season, target_week, window=8, prior_seasons=1, *
                 g=g.iloc[other[-1]+1:]
             if g.week.duplicated().any():
                 continue
+        current_scores = []
+        if current_team_only:
+            current_scores = [dk_classic_points(row, str(row['position']).upper())
+                              for row in g.to_dict('records')]
+            current_scores = [float(x) for x in current_scores if np.isfinite(x)]
         g=g.tail(int(window))
         # One observed game is still usable for a new/low-history player.  Keeping it
         # is preferable to dropping the player entirely; downstream simulation retains
@@ -149,6 +154,10 @@ def make_rates(history, target_season, target_week, window=8, prior_seasons=1, *
         row={'player':latest.player_name,'team':latest.recent_team,'position':str(latest.position).upper(),
              'games_played':len(g),'game':'','source':'nflverse weekly stats',
              'latest_observed_season':int(latest.season),'latest_observed_week':int(latest.week)}
+        if current_team_only:
+            row.update(current_team_scored_games=len(current_scores),
+                       current_team_max_dk=max(current_scores) if current_scores else np.nan,
+                       current_team_mean_dk=float(np.mean(current_scores)) if current_scores else np.nan)
         for dest,src in COUNT_COLS.items():
             vals=g[src].to_numpy(dtype=float); valid=np.isfinite(vals)
             row[dest]=float(np.average(vals[valid],weights=weights[valid])) if valid.any() else np.nan
