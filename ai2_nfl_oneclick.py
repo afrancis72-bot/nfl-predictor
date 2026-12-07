@@ -527,6 +527,8 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
             "Players": ", ".join(str(p["Name"]) for p in roster),
         })
     role_risk_exposure=uncertain_role_exposures(observed_role_flags,ranked)
+    from ai2_nfl_portfolio_risk import injury_stress_report
+    portfolio_injury_stress=injury_stress_report(ranked)
     return {
         # Session-only opt-in; never included in approval, audit or manifest files.
         "fixed_roster_review_worlds": (
@@ -588,6 +590,7 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
         "projection_review_flags": high_mean_flags,
         "role_projection_anomalies": observed_role_flags,
         "role_risk_exposure": role_risk_exposure,
+        "portfolio_injury_stress": portfolio_injury_stress,
         "player_simulation_audit_error": simulation_component_audit_error,
         "opponent_matchup_report": opposing_report,
         "opponent_matchup_summary": opposing_summary,
