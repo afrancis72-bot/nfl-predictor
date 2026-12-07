@@ -95,7 +95,7 @@ def included_history(history, target_season, target_week, prior_seasons=1):
     return h.reset_index(drop=True)
 
 
-def make_rates(history, target_season, target_week, window=8, prior_seasons=1):
+def make_rates(history, target_season, target_week, window=8, prior_seasons=1, *, current_team_only=False):
     """Uses only games before target kickoff week. Weights recent games more.
     Games with no row are not assumed zero; role/injury must be checked separately.
     """
@@ -125,14 +125,27 @@ def make_rates(history, target_season, target_week, window=8, prior_seasons=1):
         )
     rows=[]
     for _,g in h.groupby('_history_identity',dropna=True):
-        g=g.sort_values(['season','week']).tail(int(window))
+        g=g.sort_values(['season','week'])
+        if current_team_only:
+            g=g[g.season.eq(season)]
+            if g.empty:
+                continue
+            current_team=g.iloc[-1].recent_team
+            # Do not borrow workload from a prior team or previous stint.
+            other=np.flatnonzero(g.recent_team.to_numpy()!=current_team)
+            if len(other):
+                g=g.iloc[other[-1]+1:]
+            if g.week.duplicated().any():
+                continue
+        g=g.tail(int(window))
         # One observed game is still usable for a new/low-history player.  Keeping it
         # is preferable to dropping the player entirely; downstream simulation retains
         # wider outcome variance for sparse roles.  Zero observations remain excluded.
         if len(g)<1: continue
         latest=g.iloc[-1]
         # exponential recency: most recent game weight 1, each older game 0.87
-        weights=np.power(.87,np.arange(len(g)-1,-1,-1))
+        weights=(np.power(.87, int(latest.week)-g.week.to_numpy(dtype=float))
+                 if current_team_only else np.power(.87,np.arange(len(g)-1,-1,-1)))
         row={'player':latest.player_name,'team':latest.recent_team,'position':str(latest.position).upper(),
              'games_played':len(g),'game':'','source':'nflverse weekly stats',
              'latest_observed_season':int(latest.season),'latest_observed_week':int(latest.week)}
