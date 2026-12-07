@@ -212,6 +212,11 @@ def run_verified_stat_simulation(pool, rates, *, n_sims=10000, seed=20261022, ou
         season=role_defense_target_season,
         week=role_defense_target_week,
         strength=role_defense_strength)
+    if role_defense_strength==1.:
+        # Full reliability-adjusted draft: factors act once, after opportunity
+        # reconciliation. Keep raw historical stat rates as the starting point.
+        football_options["role_channel_ledger"]=role_ledger
+        role_rates=rates
     if redzone_strength:
         football_options.update(redzone_profiles=redzone_profiles,redzone_strength=redzone_strength,
             redzone_target_season=redzone_target_season,redzone_target_week=redzone_target_week)
@@ -239,7 +244,8 @@ def run_verified_stat_simulation(pool, rates, *, n_sims=10000, seed=20261022, ou
             raise ValueError("Active role defense needs a complete stat audit ledger")
         return players,scores,stat_draws
     stat_draws["__ROLE_DEFENSE_STAT_CHANNELS__"]={
-        "mode":("EXPERIMENTAL_APPLIED" if role_ledger
+        "mode":("EXPERIMENTAL_FINAL_ALLOCATION" if role_ledger and role_defense_strength==1. else
+                "EXPERIMENTAL_APPLIED" if role_ledger
                 else "NEUTRAL_NO_APPLIED_ROLE_EVIDENCE"),
         "strength":float(role_defense_strength),
         "player_channel_adjustments":role_ledger,
