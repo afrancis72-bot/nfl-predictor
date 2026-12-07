@@ -98,20 +98,43 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
              possession_strength=0.,redzone_pbp=None,
              redzone_strength=0.,stat_audit_rows=None,
              audit_model_name="neutral",wr_role_rows=None,
-             team_target_rows=None,role_defense_strength=0.):
+             team_target_rows=None,role_defense_strength=0., rebuild=False,
+             historical_spreads=False, draft_personnel=False, coverage_rows=None):
     h=clean_weekly(weekly)
     results=[]
     failures=[]
     for week in weeks:
-        rates=make_rates(weekly,season,week)
+        rates=(make_rates(weekly,season,week,prior_seasons=0,current_team_only=True)
+               if rebuild else make_rates(weekly,season,week))
         environment=predict_team_environment(weekly,season,week)
         snap=predict_snap_roles(weekly,snaps,season,week,team_environment=environment)
         market_totals=market_totals_for_slate(schedules,season,week) if market_weight else {}
+        if market_weight and historical_spreads:
+            # Published closing lines are a retrospective market benchmark,
+            # NOT an archived quote from the original lineup build.
+            for key, rec in list(market_totals.items()):
+                match=schedules[(schedules.season.eq(season)) & (schedules.week.eq(week)) &
+                    schedules.home_team.map(canonical_team).isin(key) &
+                    schedules.away_team.map(canonical_team).isin(key)]
+                if len(match)!=1 or "spread_line" not in match:
+                    market_totals.pop(key)
+                    continue
+                m=match.iloc[0]
+                spread=pd.to_numeric(m["spread_line"],errors="coerce")
+                total=rec["total_points"]
+                hp,ap=(total+spread)/2,(total-spread)/2
+                if not np.isfinite(spread) or abs(spread)>28 or min(hp,ap)<5 or max(hp,ap)>50:
+                    market_totals.pop(key)
+                    continue
+                rec.update(team_points={canonical_team(m["home_team"]):float(hp),
+                                        canonical_team(m["away_team"]):float(ap)},
+                           source="nflverse schedules sourced pregame historical closing total_line and spread_line")
         defensive=build_defense_profiles(
             defensive_allowance(weekly,season,week),season,week) if defense_weight else {}
         components=(defense_component_profiles(weekly,season,week)
                     if component_strength else None)
-        defensive_roles=(role_channel_profiles(weekly,season,week)[0]
+        defensive_roles=(role_channel_profiles(weekly,season,week,**(
+                         dict(current_season_only=True,single_reliability=True,shrink_games=5.,shrink_opportunities=45.) if rebuild else {}))[0]
                          if role_defense_strength else None)
         game_matchups=(team_defense_game_profiles(weekly,season,week)
                        if game_matchup_strength else None)
@@ -142,6 +165,7 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
             # player stat history and PREgame teammate rank. The target week's
             # actual result enters grading only after forecast simulation.
             scoring_rates=rates
+            final_ledger=None
             if role_defense_strength:
                 rank_rows=[]
                 for item in pool.to_dict("records"):
@@ -158,6 +182,9 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                     rates,rank_report,defensive_roles,
                     season=season,week=week,
                     strength=role_defense_strength)
+                if rebuild:
+                    scoring_rates=rates
+                    final_ledger=_role_ledger
             role_ranks=role_groups=None
             if wr_role_rows is not None or team_target_rows is not None:
                 # Rank WR1/2/3 exclusively from prior-week rate observations
@@ -189,7 +216,8 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                     redzone_profiles=redzone_prior,
                     redzone_strength=redzone_strength,
                     redzone_target_season=season,
-                    redzone_target_week=week)
+                    redzone_target_week=week, draft_personnel=draft_personnel,
+                    role_channel_ledger=final_ledger)
             except (KeyError,ValueError,TypeError,IndexError) as e:
                 failures.append(f"{season} W{week} {away}@{home}: {str(e)[:150]}")
                 continue
@@ -208,6 +236,12 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                         season=season,week=week,game=f"{away}@{home}",
                         pool=pool,observations=observations,stat_draws=stat_draws,
                         history_ranked=role_groups.get(team,[])))
+            if coverage_rows is not None:
+                predicted={( _norm_name(p['Name']),p['TeamAbbrev'],p['Position']) for _,p in players.iterrows() if p['Position']!='DST'}
+                coverage_rows.append(dict(week=week,game=f'{away}@{home}',projected=len(predicted),
+                    actual_offense=len(lookup),matched=sum(len(lookup.get(k,[]))==1 for k in predicted),
+                    market_available=tuple(sorted((away,home))) in market_totals,
+                    role_adjusted_players=len(final_ledger or [])))
             rate_lookup={
                 (_norm_name(r["player"]),canonical_team(r["team"]),
                  str(r["position"]).upper()):r
