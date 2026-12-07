@@ -27,6 +27,19 @@ def player_opportunity_evidence(row, *, value_ceiling=5000):
     # Preserve football accounting and forecasts; do not put him in a DK candidate.
     if position=="QB" and (row.get("conditional_qb_active") is True or str(row.get("dk_status","")).strip().upper() in {"Q","QUESTIONABLE"}):
         return False,"Questionable QB: active-start forecast only; verify clearance before selection"
+    # Keep the player in the simulation for football accounting and full-slate
+    # postgame audits, but require actual role review before candidate entry.
+    if position in {"RB","WR","TE"} and row.get("pregame_role_gate") == "BLOCK":
+        return False, "Historical role BLOCK: current-week evidence requires review"
+    if position in {"QB","RB","WR","TE"}:
+        maximum = _number(row, ("observed_current_team_max_dk",))
+        forecast = _number(row, ("proj",))
+        # Provisional research screen, not a calibrated accuracy threshold:
+        # both an absolute and relative miss are required to avoid tiny-denominator traps.
+        if (maximum is not None and forecast is not None
+                and forecast > maximum + 3 and forecast > max(0., maximum) * 1.5):
+            return False, (f"Forecast {forecast:.2f} exceeds current-team season "
+                           f"observed high {maximum:.2f}; verified role-change review required")
     if row.get("draft_role_first") is True and position in {"WR","RB","TE"}:
         if str(row.get("dk_status","")).upper() in {"Q","QUESTIONABLE"}:
             return False,"Questionable: simulated in availability scenarios but not selectable until cleared"
