@@ -28,7 +28,8 @@ def run_verified_stat_simulation(pool, rates, *, n_sims=10000, seed=20261022, ou
                                  football_universe_target_week=None,
                                  football_availability_snapshots=None,
                                  football_availability_as_of_utc=None,
-                                 draft_personnel=False):
+                                 draft_personnel=False, market_game_totals=None,
+                                 market_weight=0.):
     """Run the existing game-level engine only on explicitly verified inputs.
 
     Returns the engine's (players, points matrix, stat draws) without marking
@@ -182,6 +183,10 @@ def run_verified_stat_simulation(pool, rates, *, n_sims=10000, seed=20261022, ou
             factor = float(profile.get("factor", float("nan")))
             if not np.isfinite(factor) or not .75 <= factor <= 1.25:
                 raise ValueError("Invalid defensive matchup factor")
+    if not np.isfinite(market_weight) or not 0<=market_weight<=1:
+        raise ValueError("Invalid market scoring weight")
+    if market_weight and not isinstance(market_game_totals,dict):
+        raise ValueError("Market scoring requires sourced pregame market records")
     football_options={}
     if football_only_players is not None:
         if (not isinstance(football_only_players,pd.DataFrame) or
@@ -212,6 +217,8 @@ def run_verified_stat_simulation(pool, rates, *, n_sims=10000, seed=20261022, ou
             redzone_target_season=redzone_target_season,redzone_target_week=redzone_target_week)
     if draft_personnel:
         football_options["draft_personnel"]=True
+    if market_weight:
+        football_options.update(market_game_totals=market_game_totals,market_weight=market_weight)
     players,scores,stat_draws=simulate_stat_driven_dfs(
                                     active, role_rates, n_sims=int(n_sims),
                                     seed=int(seed), out_players=out_players,
