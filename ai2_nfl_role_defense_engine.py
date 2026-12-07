@@ -33,13 +33,17 @@ CHANNELS = {
     "RB": {"carries": ("carries", None, 0., 0.),
            "targets": ("targets", None, 0., 0.),
            "rush_ypc": ("rushing_yards", "carries", 22., 5.),
+           "rush_td_rate": ("rushing_tds", "carries", 35., 5.),
+           "receive_td_rate": ("receiving_tds", "targets", 20., 2.),
            "receive_ypt": ("receiving_yards", "targets", 12., 2.)},
     "WR": {"targets": ("targets", None, 0., 0.),
            "catch_rate": ("receptions", "targets", 18., 3.),
-           "receive_ypt": ("receiving_yards", "targets", 18., 3.)},
+           "receive_ypt": ("receiving_yards", "targets", 18., 3.),
+           "receive_td_rate": ("receiving_tds", "targets", 25., 3.)},
     "TE": {"targets": ("targets", None, 0., 0.),
            "catch_rate": ("receptions", "targets", 12., 2.),
-           "receive_ypt": ("receiving_yards", "targets", 12., 2.)},
+           "receive_ypt": ("receiving_yards", "targets", 12., 2.),
+           "receive_td_rate": ("receiving_tds", "targets", 20., 2.)},
 }
 COLUMNS = ("defense","role","position","channel","observations",
            "defense_games","opportunities","raw_relative_pct",
@@ -114,12 +118,19 @@ def role_channel_observations(history, season, week):
                               else base_num/base_den)
                     actual_num=_numeric(row,num)
                     actual_den=_numeric(row,den) if den else 1.
+                    if channel.endswith("_td_rate"):
+                        # Smooth both rates with the same weak pseudo-opportunity
+                        # prior; do not discard a real zero-TD history/game.
+                        prior=.045 if channel=="rush_td_rate" else .05
+                        baseline=(base_num+10*prior)/(base_den+10)
                     if (not np.isfinite(actual_num) or
                         not np.isfinite(actual_den) or
                         actual_den<min_game or baseline<=0):
                         continue
                     current=(actual_num if den is None
                              else actual_num/max(actual_den,1.))
+                    if channel.endswith("_td_rate"):
+                        current=(actual_num+10*prior)/(actual_den+10)
                     relative=(current/baseline)-1.
                     output.append({
                         "season":int(sy),"week":int(sw),
@@ -262,6 +273,8 @@ def apply_role_defense_to_rates(rates,slate_roles,profiles,*,season,week,
                     "receive_ypt":("receiving_yards_pg",),
                     "rush_ypc":("rushing_yards_pg",),
                     "pass_ypa":("pass_yards_pg",),
+                    "rush_td_rate":("rushing_tds_pg",),
+                    "receive_td_rate":("receiving_tds_pg",),
                  }[channel]}
     for field in stat_fields.intersection(revised.columns):
         revised[field]=pd.to_numeric(revised[field],errors="coerce").astype(float)
@@ -318,6 +331,8 @@ def apply_role_defense_to_rates(rates,slate_roles,profiles,*,season,week,
                 "receive_ypt":("receiving_yards_pg",),
                 "rush_ypc":("rushing_yards_pg",),
                 "pass_ypa":("pass_yards_pg",),
+                "rush_td_rate":("rushing_tds_pg",),
+                "receive_td_rate":("receiving_tds_pg",),
             }[channel]
             for col in fields:
                 if col not in revised.columns:
