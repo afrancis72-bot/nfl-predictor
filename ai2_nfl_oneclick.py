@@ -199,6 +199,40 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
         role_defense_target_season=season,
         role_defense_target_week=week,
         **availability_options)
+    # Use a frozen pregame market snapshot only for upcoming slate games.
+    # Missing or stale market inputs are visible, never substituted with invented lines.
+    from datetime import datetime, timezone
+    from ai2_nfl_game_market import fetch_schedule_lines, pregame_team_market
+    from zoneinfo import ZoneInfo
+    market_lines={}
+    market_issue=None
+    slate_games={tuple(sorted(str(game).split("@"))) for game in pool["game"].astype(str)}
+    now=datetime.now(timezone.utc)
+    slate_dates=[]
+    for row in parse_csv_payload(salaries[1]):
+        match=re.search(r"(\d{1,2})/(\d{1,2})/(\d{4}|\d{2})",str(row.get("Game Info","")))
+        if match:
+            m,d,y=map(int,match.groups())
+            slate_dates.append(date(y+2000 if y<100 else y,m,d))
+    if slate_dates and max(slate_dates)>=now.astimezone(ZoneInfo("America/New_York")).date():
+        try:
+            schedule=fetch_schedule_lines()
+            market_lines={k:v for k,v in pregame_team_market(schedule,season,week,as_of=datetime.now(timezone.utc)).items() if k in slate_games}
+        except Exception as exc:
+            market_issue=f"Market snapshot unavailable: {type(exc).__name__}: {exc}"
+    else:
+        market_issue="Historical slate: no contemporaneous market snapshot supplied"
+    if not market_lines and not market_issue:
+        market_issue="No complete pregame total/spread records returned"
+    market_weight=.75 if market_lines else 0.
+    market_report={"weight":market_weight,"games_with_market":len(market_lines),
+                   "simulated_games":len(slate_games),"source_issue":market_issue,
+                   "missing_games":["@".join(k) for k in sorted(slate_games-set(market_lines))],
+                   "records":list(market_lines.values()),
+                   "calibrated":False,
+                   "note":"Provisional 75% team scoring blend; unavailable games use historical scoring. Market retrieval time is not quote time."}
+    if market_lines:
+        sim_kwargs.update(market_game_totals=market_lines,market_weight=market_weight)
     if draft_manual_review:
         sim_kwargs["draft_personnel"]=True
     redzone_profile=research.get("draft_redzone_profiles")
@@ -211,6 +245,17 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
         neutral_players,neutral_draws,neutral_stats=run_verified_stat_simulation(pool,raw_rates,role_defense_strength=0.,**sim_kwargs)
         require_reconciled_player_audit(neutral_players,neutral_draws,summarize_simulated_players(neutral_players,neutral_draws,neutral_stats))
         paired_matchup_rows=paired_projection_rows(players,draws,neutral_players,neutral_draws,seed=seed,season=season,week=week)
+    paired_market_rows=[]
+    if market_lines:
+        historical_kwargs={k:v for k,v in sim_kwargs.items() if k not in {"market_game_totals","market_weight"}}
+        historical_players,historical_draws,historical_stats=run_verified_stat_simulation(
+            pool,raw_rates,role_defense_strength=role_defense_strength,**historical_kwargs)
+        require_reconciled_player_audit(historical_players,historical_draws,
+            summarize_simulated_players(historical_players,historical_draws,historical_stats))
+        paired_market_rows=paired_projection_rows(players,draws,historical_players,historical_draws,seed=seed,season=season,week=week)
+    # Archive every forecast, even with role adjustments disabled.
+    if not paired_matchup_rows:
+        paired_matchup_rows=paired_projection_rows(players,draws,players,draws,seed=seed,season=season,week=week)
     if simulation_mode=="availability_aware":
         simulation_ledger=stat_draws.get("__FOOTBALL_PLAYER_UNIVERSE__") or {}
         actual_added=int(simulation_ledger.get("historical_football_only_players",0))
@@ -537,6 +582,8 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
              "holdout":evaluation_draws, "seed":seed,
              "season":season,"week":week} if retain_review_worlds else None),
         "team_environment": research.get("team_environment") or {},
+        "market_scoring_report": market_report,
+        "paired_market_projections": paired_market_rows,
         "snap_role_report": [
             {"Player": p[0], "Team": p[1], "Position": p[2],
              "Last observed week": v["last_observed_week"],
@@ -561,8 +608,8 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
             "Player-by-player simulated football-stat predictions from 7,000 "
             "selection worlds BEFORE lineup construction; same-world simulated "
             "DraftKings points include catches, yards, touchdowns and bonuses. "
-            "No current sportsbook lines, odds or historical calibration are "
-            "automatically connected."),
+            "Game-level market total/spread snapshot used where available; "
+            "individual player prop lines are not inputs. Historical calibration pending."),
         "pregame_role_blocked_count": sum(
             x.get("Role gate") == "BLOCK"
             for x in research["pregame_role_evidence"].values()),
