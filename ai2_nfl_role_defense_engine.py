@@ -143,7 +143,8 @@ def role_channel_observations(history, season, week):
 def role_channel_profiles(history, season, week, *, defense_window=10,
                           min_observations=5, min_defense_games=3,
                           min_opportunities=18., shrink_games=10.,
-                          shrink_opportunities=90.):
+                          shrink_opportunities=90., current_season_only=False,
+                          single_reliability=False):
     """Defense x role x STAT channel, bounded and shrunk to no effect."""
     yr,wk=int(season),int(week)
     if (defense_window<1 or min_observations<2 or min_defense_games<2
@@ -154,7 +155,8 @@ def role_channel_profiles(history, season, week, *, defense_window=10,
     if observations.empty:
         return pd.DataFrame(columns=COLUMNS),observations
     profiles=[]
-    for defense,team in observations.groupby("defense"):
+    eligible=observations[observations.season.eq(yr)] if current_season_only else observations
+    for defense,team in eligible.groupby("defense"): 
         periods=sorted(set(zip(team["season"].astype(int),
                                team["week"].astype(int))))
         recent=set(periods[-int(defense_window):])
@@ -170,7 +172,10 @@ def role_channel_profiles(history, season, week, *, defense_window=10,
             # Clip each excess, shrink by independent games AND opportunity
             # volume, then cap the resulting rate change conservatively.
             raw=float(group["relative_pct"].mean())
-            reliability=(n/(n+shrink_games))*(opps/(opps+shrink_opportunities))
+            game_reliability=g/(g+shrink_games)
+            opportunity_reliability=opps/(opps+shrink_opportunities)
+            reliability=(min(game_reliability,opportunity_reliability) if single_reliability
+                         else (n/(n+shrink_games))*opportunity_reliability)
             estimate=float(np.clip(raw*reliability,
                                    -MAX_ABS_EFFECT,MAX_ABS_EFFECT))
             profiles.append({
