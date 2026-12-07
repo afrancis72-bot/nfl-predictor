@@ -73,3 +73,65 @@ def market_tds_prior(historical_expected_tds,estimated_field_goals,game_total,
     implied_offense_tds=float(np.clip(
         (line/2.-3.*float(estimated_field_goals))/7.,.35,4.8))
     return float(np.clip((1.-weight)*historical+weight*implied_offense_tds,.35,4.8))
+
+
+def pregame_team_market(schedule, season, week, *, as_of):
+    """Freeze published total and spread for future, not yet started games.
+
+    nflverse sign convention: positive spread_line = favored home team.
+    Source: https://nflreadr.nflverse.com/articles/dictionary_schedules.html
+    Retrieval timestamp is not a provider quote timestamp. No actual score
+    or result fields are read. Historical closes are not live snapshots.
+    """
+    required={"season","week","game_type","home_team","away_team",
+              "total_line","spread_line","gameday","gametime"}
+    if not isinstance(schedule,pd.DataFrame) or not required.issubset(schedule):
+        raise ValueError("Market source lacks schedule, kickoff, total or spread")
+    from zoneinfo import ZoneInfo
+    timestamp=pd.Timestamp(as_of)
+    if timestamp.tzinfo is None:
+        raise ValueError("Market retrieval requires timezone-aware as_of")
+    s=schedule.loc[(pd.to_numeric(schedule["season"],errors="coerce")==int(season)) &
+                   (pd.to_numeric(schedule["week"],errors="coerce")==int(week)) &
+                   schedule["game_type"].astype(str).str.upper().eq("REG")]
+    result={}
+    ambiguous=set()
+    for row in s.to_dict("records"):
+        home,away=canonical_team(row["home_team"]),canonical_team(row["away_team"])
+        if not home or not away or home==away:
+            continue
+        key=tuple(sorted((home,away)))
+        if key in result or key in ambiguous:
+            ambiguous.add(key)
+            result.pop(key,None)
+            continue
+        try:
+            kickoff=pd.Timestamp(str(row["gameday"])+" "+str(row["gametime"])).tz_localize(ZoneInfo("America/New_York"))
+            total,spread=float(row["total_line"]),float(row["spread_line"])
+        except (TypeError,ValueError):
+            continue
+        if pd.isna(kickoff) or timestamp>=kickoff or not (27<=total<=68 and abs(spread)<=28):
+            continue
+        hp,ap=(total+spread)/2,(total-spread)/2
+        if min(hp,ap)<5 or max(hp,ap)>50:
+            continue
+        result[key]={"teams":key,"home":home,"away":away,
+                     "total_points":total,"home_margin":spread,
+                     "team_points":{home:hp,away:ap},"spread_used":True,
+                     "source":"nflverse schedules sourced pregame total_line and spread_line",
+                     "season":int(season),"week":int(week),
+                     "kickoff_utc":kickoff.tz_convert("UTC").isoformat(),
+                     "retrieved_utc":timestamp.tz_convert("UTC").isoformat()}
+    return result
+
+
+def team_market_tds(historical, estimated_field_goals, implied_points, *, weight):
+    """Blend historical offensive TDs with market team points minus FG prior.
+
+    Team score includes nonoffensive points; this simple translation is an
+    uncalibrated approximation, not a fitted offensive scoring distribution.
+    """
+    if not np.isfinite([historical,estimated_field_goals,implied_points,weight]).all() or not 0<=weight<=1 or not 5<=implied_points<=50:
+        raise ValueError("Invalid team market scoring input")
+    market=float(np.clip((implied_points-3*estimated_field_goals)/7,.35,4.8))
+    return float(np.clip((1-weight)*historical+weight*market,.35,4.8))
