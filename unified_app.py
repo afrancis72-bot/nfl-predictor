@@ -233,10 +233,10 @@ else:
         role_strength=0.0
         if not release_ready:
             matchup_mode=st.radio("Draft defensive intelligence",["Role-specific matchup adjusted (experimental)","Neutral benchmark"],horizontal=True,key="nfl_draft_matchup_mode")
-            role_strength=.25 if matchup_mode.startswith("Role-specific") else 0.0
+            role_strength=1.0 if matchup_mode.startswith("Role-specific") else 0.0
             if role_strength:
-                role_strength=st.selectbox("Experimental matchup strength",[.25,.5],index=0,key="nfl_draft_role_strength")
-            st.caption("Experimental strength 0.25 or 0.50 uses source-dated stat-channel evidence; both adjusted and neutral player forecasts are generated with the same seed for review. Not certified.")
+                role_strength=st.selectbox("Experimental matchup strength",[1.0,.5,.25],index=0,key="nfl_draft_role_strength")
+            st.caption("1.00 applies the full reliability-adjusted current-season role effect once at final stat allocation. 0.25/0.50 are legacy rate-adjustment comparisons. Same-seed neutral forecasts are saved for postgame validation. Not certified.")
         if requested_count == 40:
             st.caption("40-entry contest plan: four $3, sixteen $0.50, twenty $0.10. "
                        "Automatically simulates three different seeds and selects "
