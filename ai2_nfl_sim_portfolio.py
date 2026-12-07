@@ -16,6 +16,8 @@ from ai2_nfl_correlation_guard import (opposing_offense_dst_pairs,
 from ai2_nfl_portfolio_risk import (
     maximum_player_appearances, uncertain_running_back_reason,
     overlap_groups, overlap_conflicts, MAX_SHARED_PLAYERS,
+    combination_groups, combination_conflicts, offensive_keys,
+    portfolio_combination_violations, MAX_PAIR_APPEARANCES, MAX_TRIPLE_APPEARANCES,
 )
 
 
@@ -78,11 +80,13 @@ def _solve_joint_portfolio(scored, *, count, premium_count, max_exposure,
         if ident in cheap:
             add_constraint([(n + i, 1) for i in indices],
                            0, premium_value_max_appearances)
-    # No two final Classic lineups may share seven or more of nine players.
-    # Repeated 7-player sets enforce overlap without enumerating all N^2 pairs.
-    for group in overlap_groups(scored):
-        add_constraint([(i, 1) for i in group] +
-                       [(n + i, 1) for i in group], 0, 1)
+    # Offensive pair and triple incidence constraints also imply the
+    # overall roster overlap ceiling (at most two offense + one DST shared).
+    for size, cap in ((2, MAX_PAIR_APPEARANCES), (3, MAX_TRIPLE_APPEARANCES)):
+        for group in combination_groups(scored, size):
+            if len(group) > cap:
+                add_constraint([(i, 1) for i in group] +
+                               [(n + i, 1) for i in group], 0, cap)
     # Cross-lineup restriction: opposing WR/TE against a rostered DST can
     # occasionally be viable, but may not dominate the portfolio. This is a
     # whole-portfolio constraint, enforced even if greedy selection fails.
@@ -355,6 +359,7 @@ def select_simulated_portfolio(candidates, players, draws, count=20,
     opposing_dst_budget = opposing_dst_lineup_budget(count)
     chosen, exposures, used = [], Counter(), set()
     chosen_rosters = []
+    chosen_offenses = []
     selected_opposing_dst = 0
     for role, quota in (("upside", round(count * upside_share)),
                         ("balanced", count-round(count * upside_share))):
@@ -379,7 +384,8 @@ def select_simulated_portfolio(candidates, players, draws, count=20,
             if scored[i]["opposing_dst_conflicts"] and selected_opposing_dst >= opposing_dst_budget:
                 continue
             keys = [str(p["ID"]) for p in scored[i]["candidate"]["players"]]
-            if overlap_conflicts(scored[i]["candidate"]["players"], chosen_rosters):
+            roster = scored[i]["candidate"]["players"]
+            if overlap_conflicts(roster, chosen_rosters) or combination_conflicts(roster, chosen_offenses):
                 continue
             is_premium = False
             def limit_reached(p):
@@ -399,6 +405,7 @@ def select_simulated_portfolio(candidates, players, draws, count=20,
                                    (float(scored[i]["candidate"]["salary"]) / 1000), 4)))
             exposures.update(keys)
             chosen_rosters.append(keys)
+            chosen_offenses.append(offensive_keys(roster))
             used.add(i)
             selected_opposing_dst += bool(scored[i]["opposing_dst_conflicts"])
             selected_role += 1
@@ -480,6 +487,8 @@ def select_simulated_portfolio(candidates, players, draws, count=20,
            for i in range(len(final_rosters))
            for j in range(i+1,len(final_rosters))):
         raise ValueError("NFL portfolio has near-duplicate lineups; no export")
+    if portfolio_combination_violations([item["candidate"]["players"] for item in chosen]):
+        raise ValueError("NFL offensive pair/triple exposure cap violated; no export")
     final_opposing_dst = sum(bool(opposing_offense_dst_pairs(
         item["candidate"]["players"])) for item in chosen)
     if final_opposing_dst > opposing_dst_budget:
