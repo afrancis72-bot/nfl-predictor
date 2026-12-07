@@ -1214,6 +1214,19 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                 factor_for(redzone_lookup,team,str(p["Name"]),"rushing")
                 for _,p in skill.iterrows()], [
                     factor_for(redzone_lookup,team,qname,"rushing"),1.])
+            # Role matchup TD factors modify which real opportunities score,
+            # never increase the market-conditioned team touchdown budget.
+            role_receiving_td=np.append([role_factor(p["Name"],team,opp,"receive_td_rate")
+                                        for _,p in skill.iterrows()],1.)
+            role_rushing_td=np.append([role_factor(p["Name"],team,opp,"rush_td_rate")
+                                      for _,p in skill.iterrows()],[1.,1.])
+            if role_effects:
+                stat_draws[f"__FINAL_ROLE_DEFENSE__|{team}"]={
+                    "opponent":opp,
+                    "receiver_td_factors":dict(zip(skill["Name"].astype(str),role_receiving_td[:-1])),
+                    "rusher_td_factors":dict(zip(skill["Name"].astype(str),role_rushing_td[:-2])),
+                    "team_td_budget_preserved":True,
+                }
             if redzone_strength:
                 stat_draws[f'__REDZONE_OPPORTUNITY__|{team}']={
                     'source':'nflverse pregame player GSIS red-zone target and goal-line carry usage',
@@ -1242,6 +1255,8 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                     # Use actual catches as capacity and scoring opportunity.
                     catches=rec_counts[si]
                     weights=np.asarray(catches,dtype=float)+.05*(catches>0)
+                    if role_effects:
+                        weights*=role_receiving_td
                     if redzone_strength:
                         weights*=redzone_receiving
                     if receiving_td_multiplier is not None:
@@ -1268,6 +1283,8 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                     qb_smoothed_rate=(qb_hist_tds+30.*.045)/(qb_hist_carries+30.)
                     qb_factor=float(np.clip(qb_smoothed_rate/.065,.35,1.6))
                     rush_weights*=np.append(skill_factors,[qb_factor, .75])
+                    if role_effects:
+                        rush_weights*=role_rushing_td
                     if redzone_strength:
                         rush_weights*=redzone_rushing
                     # Only runners with carries in this simulation may score.
