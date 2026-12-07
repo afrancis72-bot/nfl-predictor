@@ -11,7 +11,10 @@ from math import floor, isfinite
 DEFAULT_MAX_EXPOSURE = 0.28
 UNCERTAIN_RB_EXPOSURE = 0.12
 RETURN_COMPETITION_EXPOSURE = 0.08
-MAX_SHARED_PLAYERS = 6
+MAX_SHARED_PLAYERS = 4
+VALUE_SALARY_THRESHOLD = 5500
+MAX_PAIR_APPEARANCES = 2
+MAX_TRIPLE_APPEARANCES = 1
 
 
 def _finite(value):
@@ -76,6 +79,11 @@ def maximum_player_appearances(player, lineup_count, overall_fraction=DEFAULT_MA
     if lineup_count < 1 or not 0 < overall_fraction <= 1:
         raise ValueError("Invalid NFL portfolio exposure parameters")
     overall = max(1, floor(lineup_count * overall_fraction))
+    # A salary discount is not evidence of repeatable opportunity. No
+    # automatic exception until source-verified role-change approval is wired.
+    salary = _finite(player.get("Salary"))
+    if str(player.get("Position", "")).upper() in {"QB","RB","WR","TE"} and salary is not None and salary < VALUE_SALARY_THRESHOLD:
+        overall = min(overall, 1)
     if player.get("return_competition_reason"):
         return min(overall, max(1, floor(lineup_count * RETURN_COMPETITION_EXPOSURE)))
     # Emerging two-game role is an opportunity candidate, not a validated
@@ -108,3 +116,42 @@ def overlap_groups(scored, *, max_shared=MAX_SHARED_PLAYERS):
         for sig in combinations(ids, required):
             shared.setdefault(sig, []).append(i)
     return [indexes for indexes in shared.values() if len(indexes) > 1]
+
+
+def combination_groups(scored, size):
+    """Candidate incidence for repeated offensive pairs/triples."""
+    groups = {}
+    for i, item in enumerate(scored):
+        ids = sorted({str(p["ID"]) for p in item["candidate"]["players"]
+                      if str(p.get("Position","")).upper() != "DST"})
+        for key in combinations(ids, size):
+            groups.setdefault(key, []).append(i)
+    return list(groups.values())
+
+
+def offensive_keys(roster):
+    return sorted({str(p["ID"]) for p in roster
+                   if str(p.get("Position","")).upper() != "DST"})
+
+
+def combination_conflicts(roster, selected_offenses):
+    """True if adding roster would reuse an offensive pair >2 or triple >1."""
+    from collections import Counter
+    keys = offensive_keys(roster)
+    for size, cap in ((2, MAX_PAIR_APPEARANCES), (3, MAX_TRIPLE_APPEARANCES)):
+        counts = Counter(sig for other in selected_offenses
+                         for sig in combinations(sorted(set(other)), size))
+        if any(counts[sig] >= cap for sig in combinations(keys, size)):
+            return True
+    return False
+
+
+def portfolio_combination_violations(rosters):
+    """Independent final check; DST excluded from offensive pair/triple limits."""
+    from collections import Counter
+    keys = [offensive_keys(roster) for roster in rosters]
+    violations = []
+    for size, cap in ((2, MAX_PAIR_APPEARANCES), (3, MAX_TRIPLE_APPEARANCES)):
+        counts = Counter(sig for other in keys for sig in combinations(other, size))
+        violations.extend((sig, n, cap) for sig,n in counts.items() if n > cap)
+    return violations
