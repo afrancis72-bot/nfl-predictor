@@ -20,7 +20,7 @@ def build_historical_baselines(salary_rows, history, season, week):
     Baselines omit fumbles and return TDs, and do not incorporate matchup,
     injuries, projected snaps, or verified opportunity. Never mark as eligible.
     """
-    rates = make_rates(history, season, week)
+    rates = make_rates(history, season, week, prior_seasons=0, current_team_only=True)
     if rates.empty:
         raise ValueError("No historical rates for requested pregame week")
     by_identity = {}
