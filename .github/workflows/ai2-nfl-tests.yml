@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/unified-ai2-platform
+      - feature/unified-ai2-nfl-rebuild
     paths:
       - 'ai2_nfl_*.py'
       - 'tests/test_ai2_*.py'
