@@ -168,6 +168,9 @@ def create_observed_model_pool(research, *, draft_role_first=False):
             "projected_touches": touches, "recent_targets_per_game": targets,
             "recent_touches_per_game": touches,
             "observed_games": games,
+            "observed_current_team_max_dk": (r.get("current_team_max_dk") if r is not None else None),
+            "observed_current_team_mean_dk": (r.get("current_team_mean_dk") if r is not None else None),
+            "observed_current_team_scored_games": (r.get("current_team_scored_games") if r is not None else None),
             # Raw, pre-redistribution role evidence, separate from the
             # simulated touches inflated by a teammate's temporary absence.
             "observed_carries_pg": (_num(r.get("carries_pg")) if r is not None else None),
