@@ -1,0 +1,58 @@
+name: Stitch defensive role intelligence
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/unified-ai2-platform]
+    paths:
+      - '.github/workflows/stitch-defense-history.yml'
+      - 'scripts/backtest_stitch_defense.py'
+permissions:
+  contents: read
+jobs:
+  defense-history:
+    strategy:
+      fail-fast: false
+      matrix:
+        year: [2024, 2025, 2026]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      PYTHONPATH: .
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'numpy>=2.1' pandas scipy scikit-learn requests pyarrow
+      - name: Verify role chronology and simulation conservation
+        run: |
+          python -m py_compile scripts/backtest_stitch_defense.py
+          PYTHONPATH=.:research/stitch_qb python - <<'PY'
+          import copy
+          import numpy as np
+          from test_qb_engine import league
+          from scripts.backtest_stitch_defense import role_snapshots, DefenseEngine
+          games=league(seasons=2,weeks=5,teams=4)
+          poisoned=copy.deepcopy(games)
+          for g in poisoned:
+              if (g.pre.season,g.pre.week)>=(2022,3):
+                  for l in g.qbs.values():
+                      for v in l.targets.values():v[0]+=100
+          role_snapshots(games);role_snapshots(poisoned)
+          assert [g.pre.depth_roles for g in games if (g.pre.season,g.pre.week)<=(2022,3)]==[g.pre.depth_roles for g in poisoned if (g.pre.season,g.pre.week)<=(2022,3)]
+          for mode in ('none','basic','role'):
+              e=DefenseEngine(mode).fit([g for g in games if g.pre.season==2021])
+              s=e.simulate(games[-1].pre,500)
+              for a,b in [('completions','receptions'),('pass_yards','rec_yards'),('pass_tds','rec_tds')]:
+                  np.testing.assert_array_equal(sum(q[a] for q in s['qbs'].values()),sum(r[b] for r in s['receivers'].values()))
+          print('DEFENSE_ROLE_CHRONOLOGY_AND_CONSERVATION_PASSED')
+          PY
+      - run: python -u -m scripts.backtest_stitch_defense --test-season ${{ matrix.year }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stitch-defense-history-${{ matrix.year }}
+          path: defense_diagnostic/
+          if-no-files-found: warn
