@@ -63,7 +63,12 @@ def build_week_features(history,context,season,week):
     last=h.groupby(["name","position"],sort=False).tail(1)
     last=last[last.week.ge(week-3)]
     base=last[GROUP+["week"]].rename(columns={"week":"last_week"})
-    # Contiguous current-team stint: do not revive earlier roles after a trade.
+    # Team/defense aggregates use every observed prior participant, not only
+    # players recently active on the upcoming slate.
+    all_prior=h.copy()
+    # Contiguous current-team stint, including a return to a former team.
+    h["stint"]=h.groupby(["name","position"],sort=False).team.transform(lambda s:s.ne(s.shift()).cumsum())
+    h=h[h.stint.eq(h.groupby(["name","position"]).stint.transform("max"))]
     h=h.merge(base[GROUP],on=GROUP,validate="many_to_one")
     cols=LABELS+["offense_snaps","offense_pct"]
     g=h.groupby(GROUP,sort=False)
@@ -82,7 +87,7 @@ def build_week_features(history,context,season,week):
         np.where(x.position=="RB",x.last3_carries+x.last3_targets,x.last3_targets))
     x["role_rank"]=x.groupby(["team","position"]).role_volume.rank(method="min",ascending=False)
     # Previous opponents' role/position production. All stats strictly lagged.
-    prior=h.merge(context[["season","week","team","opponent"]],on=["season","week","team"],validate="many_to_one")
+    prior=all_prior.merge(context[["season","week","team","opponent"]],on=["season","week","team"],validate="many_to_one")
     allowed=prior.groupby(["opponent","position"])[["dk","targets","carries","receiving_yards","rushing_yards","passing_yards"]].mean().add_prefix("defense_allowed_").reset_index()
     x=x.merge(allowed,on=["opponent","position"],how="left",validate="many_to_one")
     # Prior team passing/rushing environment.
@@ -107,10 +112,12 @@ def assemble(weekly,snaps,schedule,seasons):
     return pd.concat(frames,ignore_index=True)
 
 def feature_columns(df):
-    return [c for c in df.select_dtypes(include="number").columns
-            if not c.startswith("actual_") and c not in ("season","week","last_week")]
+    # Explicit pregame-only allowlist: an accidental outcome column cannot enter training.
+    prefixes=("last3_","last5_","last8_","season_","history_dk_","defense_allowed_","team_prior_")
+    fixed={"observed_games","history_zero_rate","weeks_since_observed","home","spread","game_total","implied_points","indoor","role_volume","role_rank"}
+    return [c for c in df.select_dtypes(include="number").columns if c in fixed or c.startswith(prefixes)]
 
-def fit_and_predict(train,test,*,max_iter=100,depth=4):
+def fit_and_predict(train,test,*,max_iter=100,depth=4,stat_models=True):
     if not len(train) or not len(test):raise ValueError("Empty train/test")
     if train[["season","week"]].apply(tuple,axis=1).max()>=test[["season","week"]].apply(tuple,axis=1).min():
         raise ValueError("Training overlaps forecast dates")
@@ -144,7 +151,7 @@ def fit_and_predict(train,test,*,max_iter=100,depth=4):
             "RB":("carries","rushing_yards","rushing_tds","targets","receptions","receiving_yards","receiving_tds"),
             "WR":("targets","receptions","receiving_yards","receiving_tds","carries","rushing_yards"),
             "TE":("targets","receptions","receiving_yards","receiving_tds")}[pos]
-        for stat in applicable:
+        for stat in applicable if stat_models else ():
             p["forecast_"+stat]=fit("actual_"+stat) if t["actual_"+stat].notna().sum()>=200 else np.nan
         out.append(p)
     return pd.concat(out,ignore_index=True)
