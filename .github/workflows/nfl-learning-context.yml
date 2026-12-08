@@ -1,0 +1,34 @@
+name: NFL learning red-zone and opportunity context
+on:
+  push:
+    branches: [feature/unified-ai2-platform]
+    paths:
+      - 'ai2_nfl_learning_context.py'
+      - 'scripts/backtest_nfl_learning_context.py'
+      - 'tests/test_ai2_nfl_learning_context.py'
+      - '.github/workflows/nfl-learning-context.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  context:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PYTHONPATH: .
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy pandas scipy scikit-learn requests pyarrow fsspec
+      - run: python -m unittest discover -s tests -p 'test_ai2_nfl_learning_context.py' -v
+      - run: python -m scripts.backtest_nfl_learning_context
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nfl-historical-learning-context
+          path: historical_context_results/
+          if-no-files-found: warn
