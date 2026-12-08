@@ -1,0 +1,47 @@
+name: Claude state-space real historical diagnostic
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/unified-ai2-platform]
+    paths:
+      - 'research/claude_nfl_engine_conserved.py'
+      - 'scripts/backtest_claude_state_space.py'
+      - '.github/workflows/nfl-claude-state-space.yml'
+permissions:
+  contents: read
+jobs:
+  historical:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PYTHONPATH: .
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy pandas scipy scikit-learn requests pyarrow
+      - name: Compile and check conserved simulator
+        run: |
+          python -m py_compile research/claude_nfl_engine_original.py research/claude_nfl_engine_conserved.py scripts/backtest_claude_state_space.py
+          python - <<'PY'
+          from research import claude_nfl_engine_conserved as e
+          x=e.make_synthetic(seasons=[2021,2022,2023],n_teams=4)
+          t=x[x.season<2023]
+          pri=e.Priors().fit(t);v=e.TeamVolume().fit(t);p=e.Params()
+          assert e.future_poison_test(x,2023,9,pri,p)
+          _,s=e.run_filter(e.prepare(x),pri,p,collect={2023},loglik=False)
+          z=e.simulate(s,v,pri,n_sims=500)
+          assert len(z)>0 and z.crps.notna().all()
+          print("CONSERVATION_ASSERTIONS_AND_FUTURE_POISON_PASSED")
+          PY
+      - name: Walk-forward real historical benchmark
+        run: python -m scripts.backtest_claude_state_space
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: claude-state-space-real-history
+          path: claude_real_history/
+          if-no-files-found: warn
