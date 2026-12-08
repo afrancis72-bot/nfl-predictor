@@ -1,0 +1,27 @@
+name: Stitch residual receiving touchdown trace
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/stitch-defense-validation]
+    paths:
+      - '.github/workflows/stitch-receiving-td-trace.yml'
+      - 'research/stitch_qb/trace_receiving_td_discrepancies.py'
+permissions:
+  contents: read
+jobs:
+  trace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas pyarrow
+      - working-directory: research/stitch_qb
+        run: python -u trace_receiving_td_discrepancies.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: residual-td-trace
+          path: research/stitch_qb/td_trace/
