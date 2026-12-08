@@ -1,0 +1,28 @@
+name: Stitch position aligned historical label audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/stitch-defense-validation]
+    paths:
+      - '.github/workflows/stitch-position-aligned-audit.yml'
+      - 'research/stitch_qb/audit_position_aligned_labels.py'
+permissions:
+  contents: read
+jobs:
+  reconciliation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy pandas pyarrow
+      - name: Run same six seasons and unchanged one percent threshold
+        working-directory: research/stitch_qb
+        run: python -u audit_position_aligned_labels.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stitch-position-aligned-audit
+          path: research/stitch_qb/position_aligned_audit/
