@@ -1,0 +1,31 @@
+name: NFL learning feature-family diagnostics
+on:
+  push:
+    branches: [feature/unified-ai2-platform]
+    paths:
+      - 'scripts/diagnose_nfl_learning_features.py'
+      - '.github/workflows/nfl-learning-diagnostics.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PYTHONPATH: .
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy pandas scipy scikit-learn requests pyarrow
+      - run: python -m scripts.diagnose_nfl_learning_features
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nfl-learning-feature-diagnostics
+          path: historical_learning_diagnostics/
+          if-no-files-found: warn
