@@ -1,0 +1,28 @@
+name: Stitch historical loader root cause diagnosis
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/stitch-defense-validation]
+    paths:
+      - '.github/workflows/stitch-loader-diagnosis.yml'
+      - 'research/stitch_qb/diagnose_real_loader.py'
+permissions:
+  contents: read
+jobs:
+  diagnosis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy pandas pyarrow
+      - name: Diagnose historical data errors without changing prediction engines
+        working-directory: research/stitch_qb
+        run: python -u diagnose_real_loader.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stitch-loader-diagnosis
+          path: research/stitch_qb/loader_diagnosis/
