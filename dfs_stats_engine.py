@@ -277,7 +277,9 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                              football_universe_target_week=None,
                              football_availability_snapshot=None,
                              football_availability_as_of_utc=None,
-                             draft_personnel=False, role_channel_ledger=None):
+                             draft_personnel=False, role_channel_ledger=None,
+                             historical_target_profiles=None,historical_target_strength=0.,
+                             historical_target_season=None,historical_target_week=None):
     """Return (sim_players, dk_points, stat_draws).
 
     rates is the pregame player baseline produced by props_data.make_rates().
@@ -894,6 +896,13 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                 if not np.isclose(target_rates.sum()+leftover,post_target_budget,
                                   rtol=0.,atol=1e-7):
                     raise ValueError("WR role candidate changed total receiving opportunity")
+            if historical_target_strength and len(skill):
+                from ai2_nfl_historical_target_share import historical_first_allocation
+                target_rates,leftover,historical_diag=historical_first_allocation(
+                    target_rates,leftover,skill,historical_target_profiles or {},team=team,
+                    season=historical_target_season,week=historical_target_week,
+                    strength=historical_target_strength)
+                stat_draws[f'__HISTORICAL_TARGET_SHARE__|{team}']=historical_diag
             if role_effects and len(skill):
                 # Redistribute existing shares AFTER snaps, injuries and role allocation.
                 # Preserve the named/OTHER total; do not manufacture plays.
