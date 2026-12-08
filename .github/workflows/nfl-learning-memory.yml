@@ -1,0 +1,31 @@
+name: NFL outcome discovery chronological memory
+on:
+  push:
+    branches: [feature/unified-ai2-platform]
+    paths:
+      - 'scripts/backtest_nfl_chronological_memory.py'
+      - '.github/workflows/nfl-learning-memory.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  memory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PYTHONPATH: .
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy pandas scipy scikit-learn requests pyarrow
+      - run: python -m scripts.backtest_nfl_chronological_memory
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nfl-chronological-memory
+          path: nfl_memory_results/
+          if-no-files-found: warn
