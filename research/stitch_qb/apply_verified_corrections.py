@@ -74,8 +74,10 @@ def main(src,data,out,dst):
                 pos={"00-0030061":"TE","00-0040310":"DB"}[q]
                 by[k]=dict(season=y,week=str(int(w)),game_id=gid,team=team,gsis_id=q,position=pos,status="INA",grade="B")
             else:
-                assert old=="ACT", (k,old)
-                if action=="I":by[k]["status"]="INA"
+                assert k in by and old in ("ACT","INA"), (k,old)
+                if action=="I":
+                    assert old=="ACT", (k,old)
+                    by[k]["status"]="INA"
                 elif action=="R":del by[k]
                 else:raise ValueError(op)
             logs.append(dict(game_id=gid,team=team,gsis_id=q,action=action,before=old,after=by[k]["status"] if k in by else "",official_source_url=url(gid),provenance="Stitch verified; independent reopening incomplete"))
