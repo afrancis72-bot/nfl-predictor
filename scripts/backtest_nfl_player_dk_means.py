@@ -101,7 +101,7 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
              team_target_rows=None,role_defense_strength=0., rebuild=False,
              historical_spreads=False, draft_personnel=False, coverage_rows=None,
              receiver_diagnostics=False, wr_role_strength=0., wr_recent_blend=0.,
-             role_defense_positions=None):
+             role_defense_positions=None,historical_target_strength=0.):
     if not 0<=wr_recent_blend<=1:
         raise ValueError('Invalid recent WR blend')
     h=clean_weekly(weekly)
@@ -110,6 +110,10 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
     for week in weeks:
         rates=(make_rates(weekly,season,week,prior_seasons=0,current_team_only=True)
                if rebuild else make_rates(weekly,season,week))
+        historical_targets=None
+        if historical_target_strength:
+            from ai2_nfl_historical_target_share import historical_target_shares
+            historical_targets=historical_target_shares(weekly,season,week)
         recent_wr={}
         if wr_recent_blend:
             short=make_rates(weekly,season,week,window=3,prior_seasons=0,current_team_only=True)
@@ -240,7 +244,10 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                     redzone_target_season=season,
                     redzone_target_week=week, draft_personnel=draft_personnel,
                     role_channel_ledger=final_ledger, wr_role_strength=wr_role_strength,
-                    wr_role_target_season=season, wr_role_target_week=week)
+                    wr_role_target_season=season, wr_role_target_week=week,
+                    historical_target_profiles=historical_targets,
+                    historical_target_strength=historical_target_strength,
+                    historical_target_season=season,historical_target_week=week)
             except (KeyError,ValueError,TypeError,IndexError) as e:
                 failures.append(f"{season} W{week} {away}@{home}: {str(e)[:150]}")
                 continue
