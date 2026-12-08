@@ -1,0 +1,26 @@
+name: Stage independent starter replay inputs
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/stitch-defense-validation]
+    paths:
+      - '.github/workflows/stitch-starter-replay-inputs.yml'
+      - 'research/stitch_qb/stage_starter_replay_inputs.py'
+permissions:
+  contents: read
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy pandas pyarrow
+      - working-directory: research/stitch_qb
+        run: python -u stage_starter_replay_inputs.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: starter-replay-inputs
+          path: research/stitch_qb/starter_replay_inputs/
