@@ -101,7 +101,8 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
              team_target_rows=None,role_defense_strength=0., rebuild=False,
              historical_spreads=False, draft_personnel=False, coverage_rows=None,
              receiver_diagnostics=False, wr_role_strength=0., wr_recent_blend=0.,
-             role_defense_positions=None,historical_target_strength=0.):
+             role_defense_positions=None,historical_target_strength=0.,
+             historical_target_positions=('WR',),historical_carry_strength=0.):
     if not 0<=wr_recent_blend<=1:
         raise ValueError('Invalid recent WR blend')
     h=clean_weekly(weekly)
@@ -114,6 +115,10 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
         if historical_target_strength:
             from ai2_nfl_historical_target_share import historical_target_shares
             historical_targets=historical_target_shares(weekly,season,week)
+        historical_carries=None
+        if historical_carry_strength:
+            from ai2_nfl_historical_target_share import historical_target_shares
+            historical_carries=historical_target_shares(weekly,season,week,channel='carries')
         recent_wr={}
         if wr_recent_blend:
             short=make_rates(weekly,season,week,window=3,prior_seasons=0,current_team_only=True)
@@ -247,7 +252,9 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                     wr_role_target_season=season, wr_role_target_week=week,
                     historical_target_profiles=historical_targets,
                     historical_target_strength=historical_target_strength,
-                    historical_target_season=season,historical_target_week=week)
+                    historical_target_season=season,historical_target_week=week,
+                    historical_target_positions=historical_target_positions,
+                    historical_carry_profiles=historical_carries,historical_carry_strength=historical_carry_strength)
             except (KeyError,ValueError,TypeError,IndexError) as e:
                 failures.append(f"{season} W{week} {away}@{home}: {str(e)[:150]}")
                 continue
@@ -336,7 +343,7 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                     receiver_detail["observed_history_dk_mean"]=float(pre.get("current_team_mean_dk",np.nan))
                     if p["Position"] in ("WR","RB","TE"):
                         ss=stat_draws.get(str(p["Name"]),{})
-                        for field in ("targets","receptions","receiving_yards","receiving_tds"):
+                        for field in ("targets","receptions","receiving_yards","receiving_tds","carries","rushing_yards","rushing_tds"):
                             if field in ss:
                                 receiver_detail["sim_"+field]=float(np.mean(ss[field]))
                                 receiver_detail["actual_"+field]=float(pd.to_numeric(observed[0].get(field),errors="coerce"))
