@@ -1,0 +1,52 @@
+name: Stitch advanced defense validation gates
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/stitch-defense-validation]
+    paths:
+      - '.github/workflows/stitch-advanced-defense-validation.yml'
+      - 'research/stitch_qb/def_engine.py'
+      - 'research/stitch_qb/test_def_engine.py'
+      - 'scripts/audit_stitch_pregame_sources.py'
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'numpy>=2.1'
+      - name: Original unmodified Stitch tests
+        working-directory: research/stitch_qb
+        run: |
+          set -o pipefail
+          python -m unittest -v test_def_engine 2>&1 | tee ../../defense_tests.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stitch-defense-test-log
+          path: defense_tests.log
+  provenance:
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas pyarrow requests
+      - run: python -u scripts/audit_stitch_pregame_sources.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stitch-defense-pregame-audit
+          path: defense_data_audit/
