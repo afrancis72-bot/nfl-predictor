@@ -1,0 +1,39 @@
+name: Stitch corrected defensive preflight
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/stitch-defense-validation]
+    paths:
+      - '.github/workflows/stitch-defensive-preflight.yml'
+      - 'research/stitch_qb/defensive_preflight.py'
+permissions:
+  contents: read
+  actions: read
+env:
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy pandas pyarrow
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48113195323
+          name: corrected-qb-replay-inputs
+          path: research/stitch_qb/
+      - working-directory: research/stitch_qb
+        run: python -u defensive_preflight.py
+      - working-directory: research/stitch_qb
+        run: python -m unittest -v test_def_engine test_historical_label_adapter
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: defensive-preflight
+          path: research/stitch_qb/defensive_preflight.json
