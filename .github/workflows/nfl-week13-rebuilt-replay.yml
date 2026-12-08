@@ -1,0 +1,30 @@
+name: NFL Week 13 real-salary rebuilt replay
+on:
+  push:
+    branches: [feature/unified-ai2-platform]
+    paths:
+      - 'scripts/backtest_dec6_rebuilt.py'
+      - '.github/workflows/nfl-week13-rebuilt-replay.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy pandas scipy requests pyarrow beautifulsoup4 fsspec scikit-learn openpyxl
+      - name: Replay pregame model and freeze 15 lineups before grading
+        env:
+          PYTHONPATH: .
+        run: python -m scripts.backtest_dec6_rebuilt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: week13-rebuilt-replay
+          path: week13_rebuilt_replay/
+          if-no-files-found: warn
