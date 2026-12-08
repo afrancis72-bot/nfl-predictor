@@ -1,0 +1,36 @@
+name: NFL historical learning and weekly adaptation benchmark
+on:
+  push:
+    branches: [feature/unified-ai2-platform]
+    paths:
+      - 'ai2_nfl_learning_engine.py'
+      - 'scripts/train_nfl_learning_engine.py'
+      - 'tests/test_ai2_nfl_learning_engine.py'
+      - '.github/workflows/nfl-learning-benchmark.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  learning:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PYTHONPATH: .
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy pandas scipy scikit-learn requests pyarrow
+      - name: Check chronology and data safety
+        run: python -m unittest discover -s tests -p 'test_ai2_nfl_learning_engine.py' -v
+      - name: Train, independently test and compare weekly learned corrections
+        run: python -m scripts.train_nfl_learning_engine
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nfl-historical-learning-results
+          path: historical_learning_results/
+          if-no-files-found: warn
