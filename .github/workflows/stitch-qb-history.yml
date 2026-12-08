@@ -1,0 +1,37 @@
+name: Stitch QB real historical diagnostic
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/unified-ai2-platform]
+    paths:
+      - '.github/workflows/stitch-qb-history.yml'
+      - 'scripts/backtest_stitch_qb.py'
+      - 'research/stitch_qb/**'
+permissions:
+  contents: read
+jobs:
+  qb-history:
+    strategy:
+      fail-fast: false
+      matrix:
+        year: [2024, 2025, 2026]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      PYTHONPATH: .
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'numpy>=2.1' pandas scipy scikit-learn requests pyarrow
+      - run: python -m py_compile research/stitch_qb/qb_engine.py scripts/backtest_stitch_qb.py
+      - run: python -u -m scripts.backtest_stitch_qb --test-season ${{ matrix.year }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stitch-qb-history-${{ matrix.year }}
+          path: qb_real_diagnostic/
+          if-no-files-found: warn
