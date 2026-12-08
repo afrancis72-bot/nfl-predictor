@@ -1,0 +1,55 @@
+name: NFL RB TE historical workload comparison
+on:
+  push:
+    branches: [feature/unified-ai2-platform]
+    paths:
+      - 'scripts/backtest_nfl_rb_te_history.py'
+      - '.github/workflows/nfl-rb-te-history.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  variants:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [market_defense, rb_history, te_history, rb_te_half_carries, rb_te_full]
+        start: [6, 10]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy pandas scipy requests pyarrow beautifulsoup4 fsspec scikit-learn
+      - name: Replay all completed Sunday games in assigned window
+        env:
+          PYTHONPATH: .
+        run: python -m scripts.backtest_nfl_rb_te_history --mode ${{ matrix.mode }} --start ${{ matrix.start }} --out result
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.mode }}-${{ matrix.start }}
+          path: result/
+          if-no-files-found: error
+  aggregate:
+    needs: variants
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy pandas scipy requests pyarrow beautifulsoup4 fsspec scikit-learn
+      - uses: actions/download-artifact@v4
+        with:
+          path: receiver_inputs
+      - name: Compare only matched common players and report missing high scorers
+        env:
+          PYTHONPATH: .
+        run: python -m scripts.backtest_nfl_rb_te_history --root receiver_inputs --out receiver_report
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rb_te_history_report
+          path: receiver_report/
+          if-no-files-found: error
