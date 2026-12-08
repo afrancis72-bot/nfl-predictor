@@ -99,13 +99,22 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
              redzone_strength=0.,stat_audit_rows=None,
              audit_model_name="neutral",wr_role_rows=None,
              team_target_rows=None,role_defense_strength=0., rebuild=False,
-             historical_spreads=False, draft_personnel=False, coverage_rows=None):
+             historical_spreads=False, draft_personnel=False, coverage_rows=None,
+             receiver_diagnostics=False, wr_role_strength=0., wr_recent_blend=0.,
+             role_defense_positions=None):
+    if not 0<=wr_recent_blend<=1:
+        raise ValueError('Invalid recent WR blend')
     h=clean_weekly(weekly)
     results=[]
     failures=[]
     for week in weeks:
         rates=(make_rates(weekly,season,week,prior_seasons=0,current_team_only=True)
                if rebuild else make_rates(weekly,season,week))
+        recent_wr={}
+        if wr_recent_blend:
+            short=make_rates(weekly,season,week,window=3,prior_seasons=0,current_team_only=True)
+            recent_wr={(_norm_name(z["player"]),canonical_team(z["team"])):z for z in short.to_dict("records")
+                       if z["position"]=="WR" and z["games_played"]>=3}
         environment=predict_team_environment(weekly,season,week)
         snap=predict_snap_roles(weekly,snaps,season,week,team_environment=environment)
         market_totals=market_totals_for_slate(schedules,season,week) if market_weight else {}
@@ -184,9 +193,22 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                     strength=role_defense_strength)
                 if rebuild:
                     scoring_rates=rates
-                    final_ledger=_role_ledger
+                    final_ledger=[z for z in _role_ledger if role_defense_positions is None
+                                  or z["position"] in role_defense_positions]
+            if recent_wr:
+                scoring_rates=scoring_rates.copy(deep=True)
+                # Hold the pregame candidate pool and role evidence fixed; only
+                # change the WR scoring inputs, not the population being graded.
+                for idx,z in scoring_rates.iterrows():
+                    if z["position"]!="WR": continue
+                    recent=recent_wr.get((_norm_name(z["player"]),canonical_team(z["team"])))
+                    if recent is None: continue
+                    for col in ("targets_pg","receptions_pg","receiving_yards_pg","receiving_tds_pg"):
+                        old,new=float(z[col]),float(recent[col])
+                        if np.isfinite(old) and np.isfinite(new):
+                            scoring_rates.at[idx,col]=(1-wr_recent_blend)*old+wr_recent_blend*new
             role_ranks=role_groups=None
-            if wr_role_rows is not None or team_target_rows is not None:
+            if receiver_diagnostics or wr_role_rows is not None or team_target_rows is not None:
                 # Rank WR1/2/3 exclusively from prior-week rate observations
                 # BEFORE looking at the target-game box score.
                 role_ranks,role_groups=pregame_receiver_ranks(
@@ -217,7 +239,8 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                     redzone_strength=redzone_strength,
                     redzone_target_season=season,
                     redzone_target_week=week, draft_personnel=draft_personnel,
-                    role_channel_ledger=final_ledger)
+                    role_channel_ledger=final_ledger, wr_role_strength=wr_role_strength,
+                    wr_role_target_season=season, wr_role_target_week=week)
             except (KeyError,ValueError,TypeError,IndexError) as e:
                 failures.append(f"{season} W{week} {away}@{home}: {str(e)[:150]}")
                 continue
@@ -241,7 +264,15 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                 coverage_rows.append(dict(week=week,game=f'{away}@{home}',projected=len(predicted),
                     actual_offense=len(lookup),matched=sum(len(lookup.get(k,[]))==1 for k in predicted),
                     market_available=tuple(sorted((away,home))) in market_totals,
-                    role_adjusted_players=len(final_ledger or [])))
+                    role_adjusted_players=len(final_ledger or []),
+                    omitted_actual_high_scorers=sorted([
+                        {"player":str(v[0]["player_name"]),"team":k[1],"position":k[2],
+                         "actual_partial_dk":float(actual_partial(v[0],k[2]))}
+                        for k,v in lookup.items() if k not in predicted and len(v)==1
+                        and k[2] in {"QB","RB","WR","TE"}
+                        and np.isfinite(actual_partial(v[0],k[2]))
+                        and actual_partial(v[0],k[2])>=15
+                    ],key=lambda z:-z["actual_partial_dk"])))
             rate_lookup={
                 (_norm_name(r["player"]),canonical_team(r["team"]),
                  str(r["position"]).upper()):r
@@ -293,7 +324,21 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                         season=season,week=week,observed=observed[0],
                         prior=pre,simulated_stats=stat_draws.get(player_name),
                         n_sims=n_sims,model=audit_model_name))
+                receiver_detail={}
+                if receiver_diagnostics:
+                    receiver_detail["observed_history_dk_mean"]=float(pre.get("current_team_mean_dk",np.nan))
+                    if p["Position"] in ("WR","RB","TE"):
+                        ss=stat_draws.get(str(p["Name"]),{})
+                        for field in ("targets","receptions","receiving_yards","receiving_tds"):
+                            if field in ss:
+                                receiver_detail["sim_"+field]=float(np.mean(ss[field]))
+                                receiver_detail["actual_"+field]=float(pd.to_numeric(observed[0].get(field),errors="coerce"))
+                                receiver_detail["prior_"+field]=float(pd.to_numeric(pre.get(field+"_pg"),errors="coerce"))
+                        if p["Position"]=="WR":
+                            ri=role_ranks.get((p["TeamAbbrev"],_norm_name(p["Name"])),{})
+                            receiver_detail["wr_role"]=ri.get("role","UNRESOLVED")
                 results.append({
+                    **receiver_detail,
                     "season":season,"week":week,"player":p["Name"],
                     "team":p["TeamAbbrev"],"position":p["Position"],
                     "game":f"{away}@{home}","opponent":(home if p["TeamAbbrev"]==away else away),
