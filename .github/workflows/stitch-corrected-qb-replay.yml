@@ -1,0 +1,58 @@
+name: Stitch corrected all-active QB replay
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/stitch-defense-validation]
+    paths:
+      - '.github/workflows/stitch-corrected-qb-replay.yml'
+      - 'research/stitch_qb/prepare_corrected_qb_replay.py'
+      - 'research/stitch_qb/replay_corrected_qb.py'
+      - 'research/stitch_qb/apply_verified_corrections.py'
+permissions:
+  contents: read
+env:
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy pandas pyarrow
+      - working-directory: research/stitch_qb
+        run: python -u prepare_corrected_qb_replay.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: corrected-qb-replay-inputs
+          path: |
+            research/stitch_qb/starter_replay_inputs/
+            research/stitch_qb/corrected_replay_out/
+  replay:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        season: [2023, 2024, 2025, 2026]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy pandas pyarrow
+      - uses: actions/download-artifact@v4
+        with:
+          name: corrected-qb-replay-inputs
+          path: research/stitch_qb/
+      - working-directory: research/stitch_qb
+        run: python -u replay_corrected_qb.py --season ${{ matrix.season }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: corrected-qb-scores-${{ matrix.season }}
+          path: research/stitch_qb/replay_result/
