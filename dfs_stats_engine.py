@@ -279,7 +279,9 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                              football_availability_as_of_utc=None,
                              draft_personnel=False, role_channel_ledger=None,
                              historical_target_profiles=None,historical_target_strength=0.,
-                             historical_target_season=None,historical_target_week=None):
+                             historical_target_season=None,historical_target_week=None,
+                             historical_target_positions=('WR',),historical_carry_profiles=None,
+                             historical_carry_strength=0.):
     """Return (sim_players, dk_points, stat_draws).
 
     rates is the pregame player baseline produced by props_data.make_rates().
@@ -901,8 +903,15 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                 target_rates,leftover,historical_diag=historical_first_allocation(
                     target_rates,leftover,skill,historical_target_profiles or {},team=team,
                     season=historical_target_season,week=historical_target_week,
-                    strength=historical_target_strength)
+                    strength=historical_target_strength,positions=historical_target_positions)
                 stat_draws[f'__HISTORICAL_TARGET_SHARE__|{team}']=historical_diag
+            if historical_carry_strength and len(skill):
+                from ai2_nfl_historical_target_share import historical_first_allocation
+                carry_rates,carry_other,carry_diag=historical_first_allocation(
+                    carry_rates,carry_other,skill,historical_carry_profiles or {},team=team,
+                    season=historical_target_season,week=historical_target_week,
+                    strength=historical_carry_strength,positions=('RB',),fixed_budget=qb_carry_base)
+                stat_draws[f'__HISTORICAL_CARRY_SHARE__|{team}']=carry_diag
             if role_effects and len(skill):
                 # Redistribute existing shares AFTER snaps, injuries and role allocation.
                 # Preserve the named/OTHER total; do not manufacture plays.
