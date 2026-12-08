@@ -1,0 +1,33 @@
+name: Stitch corrected historical label audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/stitch-defense-validation]
+    paths:
+      - '.github/workflows/stitch-corrected-label-audit.yml'
+      - 'research/stitch_qb/historical_label_adapter.py'
+      - 'research/stitch_qb/test_historical_label_adapter.py'
+      - 'research/stitch_qb/audit_corrected_label_adapter.py'
+permissions:
+  contents: read
+jobs:
+  reconciliation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy pandas pyarrow
+      - name: Test isolated historical label adapter
+        working-directory: research/stitch_qb
+        run: python -m unittest -v test_historical_label_adapter
+      - name: Run six-season reconciliation with unchanged 1 percent gate
+        working-directory: research/stitch_qb
+        run: python -u audit_corrected_label_adapter.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stitch-corrected-label-audit
+          path: research/stitch_qb/corrected_loader_audit/
