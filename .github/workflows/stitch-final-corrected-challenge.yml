@@ -1,0 +1,85 @@
+name: Final corrected QB research challenge
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/stitch-defense-validation]
+    paths:
+      - '.github/workflows/stitch-final-corrected-challenge.yml'
+      - 'research/stitch_qb/apply_final_research_corrections.py'
+      - 'research/stitch_qb/challenge_corrected_research.py'
+permissions:
+  contents: read
+  actions: read
+env:
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48113195323
+          name: corrected-qb-replay-inputs
+          path: research/stitch_qb/
+      - working-directory: research/stitch_qb
+        run: python -u apply_final_research_corrections.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-corrected-research-inputs
+          path: |
+            research/stitch_qb/starter_replay_inputs/
+            research/stitch_qb/final_research_out/
+  score:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        year: [2023, 2024, 2025, 2026]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-corrected-research-inputs
+          path: research/stitch_qb/
+      - working-directory: research/stitch_qb
+        run: python -u challenge_corrected_research.py --season ${{ matrix.year }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-corrected-qb-${{ matrix.year }}
+          path: research/stitch_qb/corrected_challenge_result/
+  summary:
+    needs: score
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: final-corrected-qb-*
+          merge-multiple: true
+          path: research/stitch_qb/corrected_challenge_result/
+      - working-directory: research/stitch_qb
+        run: |
+          set -o pipefail
+          python -u challenge_corrected_research.py --summary corrected_challenge_result/rows_*.csv | tee corrected_challenge_result/gates.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-corrected-gate-summary
+          path: research/stitch_qb/corrected_challenge_result/gates.jsonl
