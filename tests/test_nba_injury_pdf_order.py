@@ -62,6 +62,14 @@ class ParserTest(unittest.TestCase):
             self.parse([page(["CHI@ORL   Chicago Bulls   Test, Alex   Out   Injury",
                               "Test, Alex   Available   Injury",
                               "Orlando Magic   Sample, Jordan   Probable   Injury"])])
+    def test_pdf_kerning(self):
+        df=self.parse([page(["CHI@ORL   Chi cagoBulls   Test,Alex   Out   Injury",
+                             "OrlandoMagic   Sample,Jordan   Available   Injury",
+                             "DET@PHI   DetroitPistons   NOT YETSUBMITTED",
+                             "Philadelphia76ers   Example,Chris   Out   Injury"])],("CHI@ORL","DET@PHI"))
+        self.assertEqual(df.attrs["submitted_games"],["CHI@ORL"])
+        self.assertEqual(df.attrs["pending_games"],["DET@PHI"])
+        self.assertEqual(list(zip(df.team,df.player)),[("CHI","Alex Test"),("ORL","Jordan Sample")])
     def test_strict_partial(self):
         with self.assertRaises(ValueError):
             self.parse([page(["CHI@ORL   Chicago Bulls   NOT YET SUBMITTED",
