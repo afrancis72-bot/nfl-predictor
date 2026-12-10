@@ -54,13 +54,60 @@ def _name_from_pdf(label):
     return " ".join((first.strip(),family.strip()))
 
 
+def _team_header(line):
+    """Allow variable PDF kerning, including missing spaces in team names."""
+    prefix=line.split(",",1)[0]
+    for full_name,abbrev in sorted(TEAM_NAMES.items(),key=lambda item:-len(item[0])):
+        letters=re.sub(r"\s+","",full_name)
+        pattern=r"(?<![A-Za-z])"+r"\s*".join(map(re.escape,letters))+r"(?![A-Za-z])"
+        if re.search(pattern,prefix,re.I):
+            return abbrev
+    return None
+
+
+def _not_submitted(line):
+    return bool(re.search(r"(?<![A-Za-z])NOT\s*YET\s*SUBMITTED(?![A-Za-z])",line,re.I))
+
+
+def _ordered_report_lines(content):
+    """Orient each page using the printed title/column header/footer.
+
+    A layout extractor may return bottom-first or top-first lines depending
+    on its version and the source PDF. Never infer orientation from a
+    player's status or silently carry context backwards through a page.
+    """
+    lines=[line for line in content.splitlines() if line.strip()]
+    normalized=[" ".join(line.split()) for line in lines]
+    headers=[i for i,line in enumerate(normalized)
+             if re.search(r"\bInjury\s+Report\s*:",line,re.I)
+             or ("Matchup" in line and "PlayerName" in line.replace(" ","")
+                 and "CurrentStatus" in line.replace(" ",""))]
+    footers=[i for i,line in enumerate(normalized)
+             if re.fullmatch(r"Page\s*\d+\s*of\s*\d+",line,re.I)]
+    body=[i for i,line in enumerate(normalized)
+          if i not in headers and i not in footers and
+          (re.search(r"\b[A-Z]{2,3}@[A-Z]{2,3}\b",line)
+           or _not_submitted(line)
+           or any(re.search(r"(?<!\w)"+re.escape(status)+r"(?!\w)",line)
+                  for status in STATUSES)
+           or _team_header(line) is not None)]
+    if not body:
+        raise ValueError("Official NBA injury report page has no recognizable table rows")
+    forward=bool(headers or footers) and all(i<min(body) for i in headers) and all(i>max(body) for i in footers)
+    backward=bool(headers or footers) and all(i>max(body) for i in headers) and all(i<min(body) for i in footers)
+    if forward==backward:
+        raise ValueError("Official NBA injury report page reading order is ambiguous")
+    if backward:
+        lines.reverse()
+    return lines
+
+
 def parse_official_injury_pdf(blob, *, target_games, document_date,
                               allow_partial=False):
     """Read genuine league table columns; never guess a player's team.
 
-    pypdf's layout extraction returns visual lines bottom-first for this
-    published NBA report layout. Reversing those lines makes teammate/team
-    context continuous even across PDF page breaks.
+    Determine each page's reading direction from its printed header/footer.
+    Carry context only in visual reading order, including across page breaks.
     """
     if not isinstance(blob,(bytes,bytearray)) or not blob.startswith(b"%PDF"):
         raise ValueError("NBA injury source did not return a PDF")
@@ -78,8 +125,10 @@ def parse_official_injury_pdf(blob, *, target_games, document_date,
         content=page.extract_text(extraction_mode="layout")
         if not content:
             raise ValueError("Official NBA injury report text could not be read")
-        for line in reversed(content.splitlines()):
+        for line in _ordered_report_lines(content):
             if "Report:" in line and "Injury" in line:
+                continue
+            if "Matchup" in line and "Player" in line and "Status" in line:
                 continue
             pieces=[x.strip() for x in re.split(r" {3,}",line.strip()) if x.strip()]
             if not pieces:
@@ -95,19 +144,18 @@ def parse_official_injury_pdf(blob, *, target_games, document_date,
                     if new_game!=current_game:
                         current_team=None
                         current_game=new_game
-            for full_name,abbrev in sorted(
-                    TEAM_NAMES.items(),key=lambda item:-len(item[0])):
-                if re.search(
-                        r"(?<![A-Za-z])"+re.escape(full_name)+r"(?![A-Za-z])",
-                        normalized_line,re.I):
-                    current_team=abbrev
-                    break
+            abbrev=_team_header(normalized_line)
+            if abbrev:
+                if current_game is None or abbrev not in current_game.split("@"):
+                    raise ValueError("Official NBA team header does not belong to verified matchup: "+normalized_line[:100])
+                current_team=abbrev
             if current_game in games:
                 observed_games.add(current_game)
                 if current_team:
                     observed_teams.add((current_game,current_team))
-                if re.search(r"\bNOT\s+YET\s+SUBMITTED\b",
-                             normalized_line,re.I):
+                if _not_submitted(normalized_line):
+                    if current_team is None:
+                        raise ValueError("Unsubmitted NBA team lacks verified matchup context")
                     # One unsubmitted team is not a reason to discard OTHER
                     # games with complete official source records.
                     unsubmitted_teams.add((current_game,current_team))
@@ -134,17 +182,20 @@ def parse_official_injury_pdf(blob, *, target_games, document_date,
                         and "," not in pieces[i-2]):
                     label=pieces[i-2]+" "+label
                 if "," not in label:
-                    continue
+                    raise ValueError("Official NBA status row lacks a reliable player-name field")
                 if current_game is None or current_team is None:
-                    raise ValueError("Official injury row lacks verified team/game context")
+                    raise ValueError("Official injury row lacks verified team/game context: "+normalized_line[:120])
+                if current_team not in current_game.split("@"):
+                    raise ValueError("Official NBA player row team does not belong to matchup")
                 if current_game not in games:
-                    continue
+                    break
                 player=_name_from_pdf(label)
                 all_records.append({
                     "game":current_game,"team":current_team,
                     "player":player,"player_key":normalize_person(player),
                     "status":item,
                 })
+                break
     records=pd.DataFrame(
         all_records,columns=["game","team","player","player_key","status"])
     if records.empty and not allow_partial:
