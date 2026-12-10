@@ -1,0 +1,57 @@
+name: NBA injury PDF regression
+on:
+  push:
+    branches: [fix/nba-injury-reading-order-20261210]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pypdf: ['4.3.1', 'latest']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          pip install pandas requests
+          if [ "${{ matrix.pypdf }}" = latest ]; then pip install pypdf; else pip install "pypdf==${{ matrix.pypdf }}"; fi
+      - run: python -m unittest discover -s tests -p test_nba_injury_pdf_order.py -v
+      - name: Actual December 10 official injury reports
+        run: |
+          python -u - <<'PY'
+          import re, requests, pypdf
+          from datetime import date
+          from io import BytesIO
+          from nba_engine import injury_report as I
+          verified=0
+          for stamp in ("10_30AM","10_15AM","10_00AM","09_45AM"):
+              url=f"{I.PDF_ROOT}/Injury-Report_2026-12-10_{stamp}.pdf"
+              try:
+                  r=requests.get(url,timeout=20)
+                  r.raise_for_status()
+              except requests.RequestException as e:
+                  print("PDF_FETCH_UNAVAILABLE",stamp,str(e),flush=True)
+                  continue
+              pages=pypdf.PdfReader(BytesIO(r.content)).pages
+              games=sorted(set(re.findall(r"\b[A-Z]{2,3}@[A-Z]{2,3}\b","\n".join(p.extract_text(extraction_mode="layout") for p in pages))))
+              assert games, (stamp,"no matchups")
+              try:
+                  rows=I.parse_official_injury_pdf(r.content,target_games=games,document_date=date(2026,12,10),allow_partial=True)
+              except Exception:
+                  for i,p in enumerate(pages):
+                      print("PAGE_EXTRACT",i+1,repr(p.extract_text(extraction_mode="layout")[:450]),repr(p.extract_text(extraction_mode="layout")[-450:]),flush=True)
+                  raise
+              print("REAL_PDF_PASS",pypdf.__version__,stamp,"pages",len(pages),"rows",len(rows),"submitted",rows.attrs["submitted_games"],"pending",rows.attrs["pending_games"],flush=True)
+              assert set(rows.attrs["submitted_games"])|set(rows.attrs["pending_games"])==set(games)
+              assert all(t in g.split("@") for t,g in zip(rows.team,rows.game))
+              verified+=1
+          print("REAL_PDFS_VERIFIED",verified,flush=True)
+          assert verified, "No actual December 10 reports retrieved; live-source validation incomplete"
+          PY
