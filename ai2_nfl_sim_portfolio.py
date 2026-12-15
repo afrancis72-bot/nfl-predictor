@@ -323,7 +323,7 @@ def select_simulated_portfolio(candidates, players, draws, count=20,
             signature=tuple(sorted(keys))
             if signature in current_keys:
                 continue
-            if any(len(keys & previous)>MAX_SHARED_PLAYERS
+            if any(len(keys & previous)>(7 if small_slate else MAX_SHARED_PLAYERS)
                    for previous in already_for_rb):
                 continue
             current.append(item)
@@ -515,7 +515,7 @@ def select_simulated_portfolio(candidates, players, draws, count=20,
             "opposing_dst_max_lineups":opposing_dst_budget,
             "opposing_dst_candidates_before_filter":sum(
                 bool(x["opposing_dst_conflicts"]) for x in all_scored),
-            "max_shared_players":MAX_SHARED_PLAYERS,
+            "max_shared_players":7 if small_slate else MAX_SHARED_PLAYERS,
             "selected_lineup_stack_lift": {
                 str(i+1): float(x.get("stack_lift",0.))
                 for i,x in enumerate(chosen)
