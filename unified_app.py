@@ -664,10 +664,8 @@ else:
                        "You must verify DraftKings format, every player and game-day availability.")
 
             st.subheader("Reports & diagnostics")
-            st.caption("NFL Classic portfolio risk: maximum 28% individual exposure "
-                       f"({int(len(ranked)*.28)} of {len(ranked)}); stricter "
-                       "8–12% caps for emerging, uncertain and returning-starter RBs. "
-                       "No two final rosters may share more than six players. "
+            st.caption("NFL Classic portfolio risk: see the build audit for effective exposure and overlap limits. "
+                       "Stricter role-risk caps apply to emerging, uncertain and returning-starter RBs. "
                        "The optional 40-entry plan additionally diversifies high-salary "
                        "offensive cores and avoids role-risk RBs in $3 entries. "
                        "Neither ownership nor contest ROI is independently calibrated.")
