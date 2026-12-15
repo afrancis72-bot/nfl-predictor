@@ -74,7 +74,7 @@ def uncertain_running_back_reason(player):
     return None
 
 
-def maximum_player_appearances(player, lineup_count, overall_fraction=DEFAULT_MAX_EXPOSURE):
+def maximum_player_appearances(player, lineup_count, overall_fraction=DEFAULT_MAX_EXPOSURE, *, small_slate=False):
     """Strict whole-count exposure ceiling; special RB limit when evidenced."""
     if lineup_count < 1 or not 0 < overall_fraction <= 1:
         raise ValueError("Invalid NFL portfolio exposure parameters")
@@ -82,7 +82,7 @@ def maximum_player_appearances(player, lineup_count, overall_fraction=DEFAULT_MA
     # A salary discount is not evidence of repeatable opportunity. No
     # automatic exception until source-verified role-change approval is wired.
     salary = _finite(player.get("Salary"))
-    if str(player.get("Position", "")).upper() in {"QB","RB","WR","TE"} and salary is not None and salary < VALUE_SALARY_THRESHOLD:
+    if not small_slate and str(player.get("Position", "")).upper() in {"QB","RB","WR","TE"} and salary is not None and salary < VALUE_SALARY_THRESHOLD:
         overall = min(overall, 1)
     if player.get("return_competition_reason"):
         return min(overall, max(1, floor(lineup_count * RETURN_COMPETITION_EXPOSURE)))
