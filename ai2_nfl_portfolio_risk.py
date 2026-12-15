@@ -79,11 +79,7 @@ def maximum_player_appearances(player, lineup_count, overall_fraction=DEFAULT_MA
     if lineup_count < 1 or not 0 < overall_fraction <= 1:
         raise ValueError("Invalid NFL portfolio exposure parameters")
     overall = max(1, floor(lineup_count * overall_fraction))
-    # A salary discount is not evidence of repeatable opportunity. No
-    # automatic exception until source-verified role-change approval is wired.
-    salary = _finite(player.get("Salary"))
-    if not small_slate and str(player.get("Position", "")).upper() in {"QB","RB","WR","TE"} and salary is not None and salary < VALUE_SALARY_THRESHOLD:
-        overall = min(overall, 1)
+    # Price is not role evidence; candidate eligibility is checked separately.
     if player.get("return_competition_reason"):
         return min(overall, max(1, floor(lineup_count * RETURN_COMPETITION_EXPOSURE)))
     # Emerging two-game role is an opportunity candidate, not a validated
