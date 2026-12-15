@@ -17,7 +17,7 @@ from ai2_nfl_portfolio_risk import (
     maximum_player_appearances, uncertain_running_back_reason,
     overlap_groups, overlap_conflicts, MAX_SHARED_PLAYERS,
     combination_groups, combination_conflicts, offensive_keys,
-    portfolio_combination_violations, MAX_PAIR_APPEARANCES, MAX_TRIPLE_APPEARANCES,
+    portfolio_combination_violations, MAX_PAIR_APPEARANCES, triple_appearance_limit,
 )
 
 
@@ -85,7 +85,7 @@ def _solve_joint_portfolio(scored, *, count, premium_count, max_exposure,
     if small_slate:
         for group in overlap_groups(scored, max_shared=7):
             add_constraint([(i, 1) for i in group] + [(n + i, 1) for i in group], 0, 1)
-    for size, cap in (() if small_slate else ((2, MAX_PAIR_APPEARANCES), (3, MAX_TRIPLE_APPEARANCES))):
+    for size, cap in (() if small_slate else ((2, MAX_PAIR_APPEARANCES), (3, triple_appearance_limit(count)))):
         for group in combination_groups(scored, size):
             if len(group) > cap:
                 add_constraint([(i, 1) for i in group] +
@@ -155,7 +155,9 @@ def _solve_joint_portfolio(scored, *, count, premium_count, max_exposure,
         raise ValueError(
             f"Complete lineup portfolio not found: solver_status={status}; "
             f"solver_message={message}; retained_candidates={n}; "
-            f"seven-player overlap groups={len(overlap_groups(scored))}; "
+            "f"pair cap={MAX_PAIR_APPEARANCES if not small_slate else None}; "
+            f"triple cap={triple_appearance_limit(count) if not small_slate else None}; "
+            f"overlap groups={len(overlap_groups(scored, max_shared=7 if small_slate else MAX_SHARED_PLAYERS))}; "
             "no partial portfolio exported")
     x = np.rint(result.x).astype(int)
     sums = matrix @ x
@@ -388,7 +390,7 @@ def select_simulated_portfolio(candidates, players, draws, count=20,
                 continue
             keys = [str(p["ID"]) for p in scored[i]["candidate"]["players"]]
             roster = scored[i]["candidate"]["players"]
-            if overlap_conflicts(roster, chosen_rosters, max_shared=7 if small_slate else MAX_SHARED_PLAYERS) or (not small_slate and combination_conflicts(roster, chosen_offenses)):
+            if overlap_conflicts(roster, chosen_rosters, max_shared=7 if small_slate else MAX_SHARED_PLAYERS) or (not small_slate and combination_conflicts(roster, chosen_offenses, lineup_count=count)):
                 continue
             is_premium = False
             def limit_reached(p):
