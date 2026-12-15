@@ -15,7 +15,16 @@ from ai2_nfl_lineup import check_classic_lineup
 
 class OneClickSmokeTests(unittest.TestCase):
     def test_complete_20_lineup_portfolio_with_one_confirmed_out(self):
-        matchups = [("ARI", "DAL"), ("LV", "NYJ"), ("KC", "DEN")]
+        self._check_portfolio(20, 3)
+
+    def test_complete_15_lineup_portfolio(self):
+        self._check_portfolio(15, 3)
+
+    def test_complete_four_lineup_small_slate(self):
+        self._check_portfolio(4, 2)
+
+    def _check_portfolio(self, count, games):
+        matchups = [("ARI", "DAL"), ("LV", "NYJ"), ("KC", "DEN")][:games]
         salary, observations = [], []
         index = 0
         for away, home in matchups:
@@ -59,16 +68,20 @@ class OneClickSmokeTests(unittest.TestCase):
         with patch("ai2_nfl_auto_intelligence.fetch_weekly",return_value=history), patch(
              "ai2_nfl_auto_intelligence.fetch_official_injury_statuses",
              return_value=({},{"source":"test fixture"})):
-            result = build_oneclick_portfolio(saved,seed=42)
-        self.assertEqual(len(result["summary"]),20)
-        self.assertEqual(len(list(csv.reader(io.StringIO(result["csv"])))),21)
+            result = build_oneclick_portfolio(saved,seed=42,count=count,small_slate_exposure=.75 if games == 2 else None)
+        self.assertEqual(len(result["summary"]),count)
+        self.assertEqual(len(list(csv.reader(io.StringIO(result["csv"])))),count+1)
         exposure = Counter()
         for choice in result["ranked"]:
             roster = choice["candidate"]["players"]
             self.assertEqual(check_classic_lineup(roster,salary_floor=49600),[])
             self.assertNotIn("DAL RB 0",[p["Name"] for p in roster])
             exposure.update(p["ID"] for p in roster)
-        self.assertLessEqual(max(exposure.values()),7)
+        self.assertLessEqual(max(exposure.values()), int(count * (.75 if games == 2 else .28)))
+        rosters = [set(p["ID"] for p in choice["candidate"]["players"]) for choice in result["ranked"]]
+        for i, roster in enumerate(rosters):
+            for other in rosters[:i]:
+                self.assertLessEqual(len(roster & other), 7 if games == 2 else 4)
 
 if __name__=="__main__":
     unittest.main()

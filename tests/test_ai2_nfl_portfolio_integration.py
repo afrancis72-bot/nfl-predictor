@@ -17,7 +17,7 @@ from ai2_nfl_export import export_classic_candidates
 
 
 class PortfolioIntegrationTests(unittest.TestCase):
-    def test_infeasible_twenty_entries_fail_without_relaxing_value_cap(self):
+    def test_verified_low_salary_tight_ends_can_repeat_within_exposure(self):
         rng = random.Random(17)
         pool = []
         for position, n in (("QB", 12), ("RB", 28), ("WR", 40),
@@ -49,10 +49,16 @@ class PortfolioIntegrationTests(unittest.TestCase):
         candidates.sort(key=lambda c: c["projected_points"], reverse=True)
         candidates = candidates[:120]
         draws = np.random.default_rng(5).normal(15, 8, (10000, len(pool))).clip(0)
-        # Every roster needs a TE, but this slate has only sixteen TEs,
-        # each priced below $5,500 and capped at one appearance.
+        # Verified opportunity, not salary, determines eligibility.
+        selected = select_simulated_portfolio(candidates, pd.DataFrame(pool),
+                                              draws, count=20, max_exposure=0.35)
+        self.assertEqual(len(selected), 20)
+        exposures = Counter(p['ID'] for x in selected for p in x['candidate']['players'])
+        self.assertLessEqual(max(exposures.values()), 7)
+        self.assertTrue(all(not check_classic_lineup(x['candidate']['players']) for x in selected))
+        # One candidate cannot fill twenty distinct entries; still fail closed.
         with self.assertRaises(ValueError):
-            select_simulated_portfolio(candidates, pd.DataFrame(pool),
+            select_simulated_portfolio(candidates[:1], pd.DataFrame(pool),
                                        draws, count=20, max_exposure=0.35)
 
     def test_twenty_diverse_legal_entries_and_exposure_in_export(self):

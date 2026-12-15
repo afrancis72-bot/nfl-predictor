@@ -201,7 +201,7 @@ else:
             st.caption(
                 "Bentley forecasting validation continues separately. "
                 "NFL Showdown has not been cleared for certified recommendations.")
-        st.caption("NFL Classic · Upload DraftKings salaries, then select 14, 15, 20, 40, 50, or 150 lineups. No projections upload required.")
+        st.caption("NFL Classic · Upload DraftKings salaries, then select 1–150 lineups. No projections upload required.")
         st.caption("NFL prebuild intelligence • repeated carry/target consistency gate before simulation • risk and stack evaluation • human approval required")
         upload_one = st.file_uploader("DraftKings salary CSV", type=["csv"], key="nfl_one_upload")
         saved_one = get_upload("NFL", "DraftKings salaries")
@@ -218,7 +218,10 @@ else:
         seed_one = st.number_input("Simulation seed (optional)", min_value=0,
                                    max_value=2147483647, value=42, step=1,
                                    key="nfl_one_seed")
-        requested_count = st.selectbox("Number of lineups", [14, 15, 20, 40, 50, 150], index=0, key="nfl_one_count")
+        requested_count = st.number_input("Number of lineups", min_value=1, max_value=150, value=15, step=1, key="nfl_one_count_v2")
+        small_slate_exposure_ui = st.selectbox("Small-slate maximum exposure (1–2 games only)", [50, 60, 75, 100], index=0, format_func=lambda x: f"{x}%", key="nfl_small_exposure")
+        exclude_questionable_ui = st.checkbox("Exclude questionable players from lineups", value=False, key="nfl_exclude_questionable")
+        min_projected_points_ui = st.slider("Minimum projected DK points (offense only)", 0.0, 30.0, 0.0, 0.5, key="nfl_min_projected_points", help="Filters lineup candidates by simulated mean; does not change football simulations or DST eligibility.")
         # One button / one engine. Official game-day data are automatically
         # added only when independently verified for THIS slate.
         # With no additional evidence the original engine runs unchanged.
@@ -293,7 +296,10 @@ else:
                             simulation_mode=nfl_engine_mode,
                             availability_context=new_source_context,
                             draft_manual_review=not release_ready,
-                            draft_role_defense_strength=role_strength)
+                            draft_role_defense_strength=role_strength,
+                            small_slate_exposure=small_slate_exposure_ui / 100,
+                            exclude_questionable=exclude_questionable_ui,
+                            min_projected_points=min_projected_points_ui)
                             for seed in source_seeds]
                         roles={
                             str(row.get("Player",""))
@@ -337,7 +343,10 @@ else:
                             availability_context=new_source_context,
                             draft_manual_review=not release_ready,
                             draft_role_defense_strength=role_strength,
-                            retain_review_worlds=True)
+                            retain_review_worlds=True,
+                            small_slate_exposure=small_slate_exposure_ui / 100,
+                            exclude_questionable=exclude_questionable_ui,
+                            min_projected_points=min_projected_points_ui)
                 # Explicitly describe which current-slate source facts
                 # actually changed player availability / internal receivers.
                 # No changes means no separate engine advantage to claim.
@@ -658,10 +667,8 @@ else:
                        "You must verify DraftKings format, every player and game-day availability.")
 
             st.subheader("Reports & diagnostics")
-            st.caption("NFL Classic portfolio risk: maximum 28% individual exposure "
-                       f"({int(len(ranked)*.28)} of {len(ranked)}); stricter "
-                       "8–12% caps for emerging, uncertain and returning-starter RBs. "
-                       "No two final rosters may share more than six players. "
+            st.caption("NFL Classic portfolio risk: see the build audit for effective exposure and overlap limits. "
+                       "Stricter role-risk caps apply to emerging, uncertain and returning-starter RBs. "
                        "The optional 40-entry plan additionally diversifies high-salary "
                        "offensive cores and avoids role-risk RBs in $3 entries. "
                        "Neither ownership nor contest ROI is independently calibrated.")

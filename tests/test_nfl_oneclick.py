@@ -77,7 +77,7 @@ class OneClickTests(unittest.TestCase):
         }
         players = pd.DataFrame([
             {"ID": str(i), "Name": f"P{i}", "Position": "WR", "Salary": 5000,
-             "proj": 10.0, "projection_source": "observed", "TeamAbbrev":"DAL"}
+             "proj": 10.0, "projection_source": "observed", "TeamAbbrev":"DAL", "game":"DAL@ARI"}
             for i in range(9)])
         # A prior week's changed opinion must not become an invisible ban.
         players.loc[0, "Name"] = "Malik Willis"
@@ -176,7 +176,7 @@ class OneClickTests(unittest.TestCase):
                                       "current_status": "", "DK Status": ""}])}
         players=pd.DataFrame([{
             "ID":"100","Name":"Sample Receiver","Position":"WR",
-            "Salary":6200,"TeamAbbrev":"DAL","proj":13.0,
+            "Salary":6200,"TeamAbbrev":"DAL","proj":13.0,"game":"DAL@ARI",
             "projection_source":"nflverse weekly stats"}])
         pool.return_value=(players,pd.DataFrame([{"player":"Sample Receiver"}]),
                            [],{"complete_games":1})

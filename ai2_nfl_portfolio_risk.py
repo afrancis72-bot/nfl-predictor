@@ -17,6 +17,10 @@ MAX_PAIR_APPEARANCES = 2
 MAX_TRIPLE_APPEARANCES = 1
 
 
+def triple_appearance_limit(lineup_count):
+    return 1 if lineup_count <= 15 else 2
+
+
 def _finite(value):
     try:
         value = float(value)
@@ -74,16 +78,12 @@ def uncertain_running_back_reason(player):
     return None
 
 
-def maximum_player_appearances(player, lineup_count, overall_fraction=DEFAULT_MAX_EXPOSURE):
+def maximum_player_appearances(player, lineup_count, overall_fraction=DEFAULT_MAX_EXPOSURE, *, small_slate=False):
     """Strict whole-count exposure ceiling; special RB limit when evidenced."""
     if lineup_count < 1 or not 0 < overall_fraction <= 1:
         raise ValueError("Invalid NFL portfolio exposure parameters")
     overall = max(1, floor(lineup_count * overall_fraction))
-    # A salary discount is not evidence of repeatable opportunity. No
-    # automatic exception until source-verified role-change approval is wired.
-    salary = _finite(player.get("Salary"))
-    if str(player.get("Position", "")).upper() in {"QB","RB","WR","TE"} and salary is not None and salary < VALUE_SALARY_THRESHOLD:
-        overall = min(overall, 1)
+    # Price is not role evidence; candidate eligibility is checked separately.
     if player.get("return_competition_reason"):
         return min(overall, max(1, floor(lineup_count * RETURN_COMPETITION_EXPOSURE)))
     # Emerging two-game role is an opportunity candidate, not a validated
@@ -134,11 +134,11 @@ def offensive_keys(roster):
                    if str(p.get("Position","")).upper() != "DST"})
 
 
-def combination_conflicts(roster, selected_offenses):
-    """True if adding roster would reuse an offensive pair >2 or triple >1."""
+def combination_conflicts(roster, selected_offenses, *, lineup_count=15):
+    """True if adding roster would reuse an offensive pair >2 or triple above the portfolio-size limit."""
     from collections import Counter
     keys = offensive_keys(roster)
-    for size, cap in ((2, MAX_PAIR_APPEARANCES), (3, MAX_TRIPLE_APPEARANCES)):
+    for size, cap in ((2, MAX_PAIR_APPEARANCES), (3, triple_appearance_limit(lineup_count))):
         counts = Counter(sig for other in selected_offenses
                          for sig in combinations(sorted(set(other)), size))
         if any(counts[sig] >= cap for sig in combinations(keys, size)):
@@ -150,8 +150,9 @@ def portfolio_combination_violations(rosters):
     """Independent final check; DST excluded from offensive pair/triple limits."""
     from collections import Counter
     keys = [offensive_keys(roster) for roster in rosters]
+    lineup_count = len(keys)
     violations = []
-    for size, cap in ((2, MAX_PAIR_APPEARANCES), (3, MAX_TRIPLE_APPEARANCES)):
+    for size, cap in ((2, MAX_PAIR_APPEARANCES), (3, triple_appearance_limit(lineup_count))):
         counts = Counter(sig for other in keys for sig in combinations(other, size))
         violations.extend((sig, n, cap) for sig,n in counts.items() if n > cap)
     return violations
