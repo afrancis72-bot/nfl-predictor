@@ -27,7 +27,7 @@ from collections import defaultdict
 def _solve_joint_portfolio(scored, *, count, premium_count, max_exposure,
                            upside_share, value_salary_ceiling,
                            value_max_appearances, premium_value_max_appearances,
-                           premium_excluded_ids=frozenset()):
+                           premium_excluded_ids=frozenset(), small_slate=False):
     """Find a feasible *whole* portfolio when sequential greedy selection dead-ends.
 
     Binary regular/premium decisions are optimized jointly, preserving hard
@@ -73,7 +73,7 @@ def _solve_joint_portfolio(scored, *, count, premium_count, max_exposure,
             add_constraint([(n + i, 1)], 0, 0)
     for ident, indices in appearances.items():
         role_cap = maximum_player_appearances(
-            player_records[ident], count, max_exposure)
+            player_records[ident], count, max_exposure, small_slate=small_slate)
         cap = min(role_cap, value_max_appearances) if ident in cheap else role_cap
         add_constraint([(i, 1) for i in indices] +
                        [(n + i, 1) for i in indices], 0, cap)
@@ -82,7 +82,10 @@ def _solve_joint_portfolio(scored, *, count, premium_count, max_exposure,
                            0, premium_value_max_appearances)
     # Offensive pair and triple incidence constraints also imply the
     # overall roster overlap ceiling (at most two offense + one DST shared).
-    for size, cap in ((2, MAX_PAIR_APPEARANCES), (3, MAX_TRIPLE_APPEARANCES)):
+    if small_slate:
+        for group in overlap_groups(scored, max_shared=7):
+            add_constraint([(i, 1) for i in group] + [(n + i, 1) for i in group], 0, 1)
+    for size, cap in (() if small_slate else ((2, MAX_PAIR_APPEARANCES), (3, MAX_TRIPLE_APPEARANCES))):
         for group in combination_groups(scored, size):
             if len(group) > cap:
                 add_constraint([(i, 1) for i in group] +
@@ -188,7 +191,7 @@ def select_simulated_portfolio(candidates, players, draws, count=20,
                                min_wr_salary=4000, min_rb_salary=4500,
                                require_opportunity=True, p90_efficiency_retention=0.95,
                                premium_excluded_ids=frozenset(),
-                               diagnostics=None, validation_draws=None):
+                               diagnostics=None, validation_draws=None, small_slate=False):
     premium_excluded_ids = frozenset(str(x) for x in premium_excluded_ids)
     if not 1 <= count <= 150 or not 0 < max_exposure <= 1 or not 0 <= upside_share <= 1:
         raise ValueError("Invalid portfolio parameters")
@@ -385,14 +388,14 @@ def select_simulated_portfolio(candidates, players, draws, count=20,
                 continue
             keys = [str(p["ID"]) for p in scored[i]["candidate"]["players"]]
             roster = scored[i]["candidate"]["players"]
-            if overlap_conflicts(roster, chosen_rosters) or combination_conflicts(roster, chosen_offenses):
+            if overlap_conflicts(roster, chosen_rosters, max_shared=7 if small_slate else MAX_SHARED_PLAYERS) or (not small_slate and combination_conflicts(roster, chosen_offenses)):
                 continue
             is_premium = False
             def limit_reached(p):
                 key = str(p["ID"])
                 is_value = (str(p.get("Position", "")).upper() in {"RB", "WR"}
                             and float(p["Salary"]) < value_salary_ceiling)
-                role_limit = maximum_player_appearances(p, count, max_exposure)
+                role_limit = maximum_player_appearances(p, count, max_exposure, small_slate=small_slate)
                 if exposures[key] >= (min(role_limit, value_max_appearances)
                                      if is_value else role_limit):
                     return True
@@ -418,7 +421,7 @@ def select_simulated_portfolio(candidates, players, draws, count=20,
             value_salary_ceiling=value_salary_ceiling,
             value_max_appearances=value_max_appearances,
             premium_value_max_appearances=premium_value_max_appearances,
-            premium_excluded_ids=premium_excluded_ids)
+            premium_excluded_ids=premium_excluded_ids, small_slate=small_slate)
     # Allocate premium entries AFTER selecting the complete exposure-constrained
     # portfolio: a candidate's position in the upside/balanced search is NOT
     # evidence that it deserves a more expensive contest entry.
@@ -445,7 +448,7 @@ def select_simulated_portfolio(candidates, players, draws, count=20,
             value_salary_ceiling=value_salary_ceiling,
             value_max_appearances=value_max_appearances,
             premium_value_max_appearances=premium_value_max_appearances,
-            premium_excluded_ids=premium_excluded_ids)
+            premium_excluded_ids=premium_excluded_ids, small_slate=small_slate)
 
     # Even a complete greedy premium assignment can overconcentrate one QB
     # or one team's passing offense. Re-optimize jointly in that case.
@@ -468,7 +471,7 @@ def select_simulated_portfolio(candidates, players, draws, count=20,
             value_salary_ceiling=value_salary_ceiling,
             value_max_appearances=value_max_appearances,
             premium_value_max_appearances=premium_value_max_appearances,
-            premium_excluded_ids=premium_excluded_ids)
+            premium_excluded_ids=premium_excluded_ids, small_slate=small_slate)
     # Final portfolio checks are independent of the greedy/MILP decision path.
     # The whole-slate cap is floor(count * max_exposure), not a rounded-up
     # approximation. A single QB is also a player subject to this rule.
@@ -477,17 +480,17 @@ def select_simulated_portfolio(candidates, players, draws, count=20,
     final_records = {str(p["ID"]): p for item in chosen
                      for p in item["candidate"]["players"]}
     if len(chosen)!=count or any(
-        value > maximum_player_appearances(final_records[ident],count,max_exposure)
+        value > maximum_player_appearances(final_records[ident],count,max_exposure,small_slate=small_slate)
         for ident,value in final_exposure.items()
     ):
         raise ValueError("Incomplete NFL portfolio or exposure/role-risk cap violated; no export")
     final_rosters = [[str(p["ID"]) for p in item["candidate"]["players"]]
                      for item in chosen]
-    if any(len(set(final_rosters[i]) & set(final_rosters[j])) > MAX_SHARED_PLAYERS
+    if any(len(set(final_rosters[i]) & set(final_rosters[j])) > (7 if small_slate else MAX_SHARED_PLAYERS)
            for i in range(len(final_rosters))
            for j in range(i+1,len(final_rosters))):
         raise ValueError("NFL portfolio has near-duplicate lineups; no export")
-    if portfolio_combination_violations([item["candidate"]["players"] for item in chosen]):
+    if not small_slate and portfolio_combination_violations([item["candidate"]["players"] for item in chosen]):
         raise ValueError("NFL offensive pair/triple exposure cap violated; no export")
     final_opposing_dst = sum(bool(opposing_offense_dst_pairs(
         item["candidate"]["players"])) for item in chosen)
@@ -521,7 +524,7 @@ def select_simulated_portfolio(candidates, players, draws, count=20,
             "uncertain_running_back_exposures":{
                 str(p.get("Name", p["ID"])): {
                     "lineups": final_exposure[str(p["ID"])],
-                    "cap": maximum_player_appearances(p,count,max_exposure),
+                    "cap": maximum_player_appearances(p,count,max_exposure,small_slate=small_slate),
                     "reason": uncertain_running_back_reason(p),
                 } for p in final_records.values()
                 if uncertain_running_back_reason(p)
