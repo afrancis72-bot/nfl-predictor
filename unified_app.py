@@ -219,6 +219,8 @@ else:
                                    max_value=2147483647, value=42, step=1,
                                    key="nfl_one_seed")
         requested_count = st.number_input("Number of lineups", min_value=1, max_value=150, value=15, step=1, key="nfl_one_count_v2")
+        small_slate_exposure_ui = st.selectbox("Small-slate maximum exposure (1–2 games only)", [50, 60, 75, 100], index=0, format_func=lambda x: f"{x}%", key="nfl_small_exposure")
+        exclude_questionable_ui = st.checkbox("Exclude questionable players from lineups", value=False, key="nfl_exclude_questionable")
         # One button / one engine. Official game-day data are automatically
         # added only when independently verified for THIS slate.
         # With no additional evidence the original engine runs unchanged.
@@ -293,7 +295,9 @@ else:
                             simulation_mode=nfl_engine_mode,
                             availability_context=new_source_context,
                             draft_manual_review=not release_ready,
-                            draft_role_defense_strength=role_strength)
+                            draft_role_defense_strength=role_strength,
+                            small_slate_exposure=small_slate_exposure_ui / 100,
+                            exclude_questionable=exclude_questionable_ui)
                             for seed in source_seeds]
                         roles={
                             str(row.get("Player",""))
@@ -337,7 +341,9 @@ else:
                             availability_context=new_source_context,
                             draft_manual_review=not release_ready,
                             draft_role_defense_strength=role_strength,
-                            retain_review_worlds=True)
+                            retain_review_worlds=True,
+                            small_slate_exposure=small_slate_exposure_ui / 100,
+                            exclude_questionable=exclude_questionable_ui)
                 # Explicitly describe which current-slate source facts
                 # actually changed player availability / internal receivers.
                 # No changes means no separate engine advantage to claim.
