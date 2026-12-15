@@ -379,12 +379,12 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
                 candidates, players, selection_draws, count=count,
                 max_exposure=exposure_limit, upside_share=0.25,
                 premium_count=(5 if count == 20 else 0), min_wr_salary=min_wr, min_rb_salary=min_rb,
-                value_salary_ceiling=(0 if draft_manual_review else 5000), value_max_appearances=(2 if count <= 20 else max(2, int(count*0.35))),
+                value_salary_ceiling=(0 if draft_manual_review or small_slate else 5000), value_max_appearances=(2 if count <= 20 else max(2, int(count*0.35))),
                 premium_value_max_appearances=1, require_opportunity=True,
                 p90_efficiency_retention=efficiency,
                 premium_excluded_ids=premium_excluded_ids,
                 diagnostics=qb_selection_diagnostics,
-                validation_draws=evaluation_draws)
+                validation_draws=evaluation_draws, small_slate=small_slate)
             break
         except ValueError as exc:
             errors.append(str(exc))
