@@ -155,7 +155,7 @@ def _solve_joint_portfolio(scored, *, count, premium_count, max_exposure,
         raise ValueError(
             f"Complete lineup portfolio not found: solver_status={status}; "
             f"solver_message={message}; retained_candidates={n}; "
-            "f"pair cap={MAX_PAIR_APPEARANCES if not small_slate else None}; "
+            f"pair cap={MAX_PAIR_APPEARANCES if not small_slate else None}; "
             f"triple cap={triple_appearance_limit(count) if not small_slate else None}; "
             f"overlap groups={len(overlap_groups(scored, max_shared=7 if small_slate else MAX_SHARED_PLAYERS))}; "
             "no partial portfolio exported")
