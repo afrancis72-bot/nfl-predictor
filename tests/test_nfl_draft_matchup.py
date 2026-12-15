@@ -9,7 +9,12 @@ class DraftMatchupTests(unittest.TestCase):
         self.assertEqual(review_strength(.5,True),.5)
         self.assertEqual(review_strength(0,False),0)
         with self.assertRaises(ValueError): review_strength(.25,False)
-        with self.assertRaises(ValueError): review_strength(1,True)
+        # Full strength is an existing experimental manual-review option.
+        self.assertEqual(review_strength(1,True),1.)
+        for strength in (.25,.5,1.):
+            with self.assertRaises(ValueError): review_strength(strength,False)
+        for strength in (-.25,.75,1.25,True):
+            with self.assertRaises(ValueError): review_strength(strength,True)
     def test_pair_by_id(self):
         p=pd.DataFrame([dict(ID="a",Name="A",TeamAbbrev="X",Position="RB"),dict(ID="b",Name="B",TeamAbbrev="Y",Position="WR")])
         draws=np.tile([12.,9.],(10000,1))
