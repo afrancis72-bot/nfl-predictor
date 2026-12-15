@@ -51,7 +51,7 @@ def _slate_week(saved_salaries):
 def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
                              simulation_mode="existing", availability_context=None,
                              draft_manual_review=False, draft_role_defense_strength=0.0,
-                             retain_review_worlds=False, small_slate_exposure=None):
+                             retain_review_worlds=False, small_slate_exposure=None, exclude_questionable=False):
     """Build from the salary file; legacy projections argument is ignored."""
     from ai2_nfl_draft_matchup import review_strength, paired_projection_rows, draft_exposure_limit
     role_defense_strength=review_strength(draft_role_defense_strength,draft_manual_review)
@@ -69,8 +69,8 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
         raise ValueError("Upload a DraftKings salary CSV to build lineups")
     games = {str(row.get("Game Info", "")).split()[0] for row in parse_csv_payload(salaries[1]) if str(row.get("Game Info", "")).strip()}
     small_slate = 0 < len(games) <= 2
-    if small_slate_exposure is not None and (not small_slate or not 0.5 <= small_slate_exposure <= 1.0):
-        raise ValueError("Small-slate exposure must be 50–100% and applies only to one or two games")
+    if small_slate_exposure is not None and (not 0.5 <= small_slate_exposure <= 1.0):
+        raise ValueError("Small-slate exposure must be 50–100%")
     exposure_limit = (small_slate_exposure if small_slate_exposure is not None else .5) if small_slate else draft_exposure_limit(count)
     season, week = _slate_week(salaries)
     research = (collect_automatic_baselines(salaries, season, week, draft_redzone=True)
@@ -308,11 +308,19 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
         (str(r.get("Player","")).casefold(), str(r.get("Team","")).upper()): r
         for r in role_trends if r.get("Position") == "RB"
     }
+    questionable_keys = set()
+    if exclude_questionable:
+        for _, row in research["players"].iterrows():
+            statuses = {str(row.get(k, "")).strip().upper() for k in ("current_status", "DK Status")}
+            if statuses & {"Q", "QUESTIONABLE"}:
+                questionable_keys.add((str(row.get("Name", "")).strip().casefold(), str(row.get("TeamAbbrev", "")).strip().upper()))
     prepared = []
     from collections import Counter
     repeated_names = Counter(str(n) for n in pool["Name"])
     for player in pool.to_dict(orient="records"):
         ident = str(player["ID"])
+        if (str(player.get("Name", "")).strip().casefold(), str(player.get("TeamAbbrev", "")).strip().upper()) in questionable_keys:
+            continue
         if ident not in means or not np.isfinite(means[ident]) or means[ident] <= 0:
             continue
         player["proj"] = float(means[ident])
