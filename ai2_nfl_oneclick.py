@@ -51,7 +51,7 @@ def _slate_week(saved_salaries):
 def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
                              simulation_mode="existing", availability_context=None,
                              draft_manual_review=False, draft_role_defense_strength=0.0,
-                             retain_review_worlds=False, small_slate_exposure=None, exclude_questionable=False):
+                             retain_review_worlds=False, small_slate_exposure=None, exclude_questionable=False, min_projected_points=0.0):
     """Build from the salary file; legacy projections argument is ignored."""
     from ai2_nfl_draft_matchup import review_strength, paired_projection_rows, draft_exposure_limit
     role_defense_strength=review_strength(draft_role_defense_strength,draft_manual_review)
@@ -314,6 +314,9 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
             statuses = {str(row.get(k, "")).strip().upper() for k in ("current_status", "DK Status", "official_game_status")}
             if statuses & {"Q", "QUESTIONABLE"}:
                 questionable_ids.add(str(row["ID"]).strip())
+    if not np.isfinite(min_projected_points) or min_projected_points < 0:
+        raise ValueError("Minimum projected points must be finite and nonnegative")
+    projection_floor_excluded_ids = set()
     prepared = []
     from collections import Counter
     repeated_names = Counter(str(n) for n in pool["Name"])
@@ -324,6 +327,9 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
         if ident not in means or not np.isfinite(means[ident]) or means[ident] <= 0:
             continue
         player["proj"] = float(means[ident])
+        if player["Position"] != "DST" and player["proj"] < min_projected_points:
+            projection_floor_excluded_ids.add(ident)
+            continue
         # Prefer *simulated* post-injury touch/target estimates over the
         # pre-simulation screening heuristic. Duplicate names are skipped:
         # the legacy stats adapter keys its detail by display name.
@@ -560,6 +566,8 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
         "exclude_questionable": bool(exclude_questionable),
         "questionable_excluded_ids": sorted(questionable_ids),
         "small_slate": small_slate,
+        "min_projected_points": float(min_projected_points),
+        "projection_floor_excluded_ids": sorted(projection_floor_excluded_ids),
         "portfolio_exposure_limit": exposure_limit,
         "excluded_count": int(research.get("excluded_count", 0)),
         "news_feed": "No verified late-breaking news feed connected. Official game designations and published practice reports are checked; Sunday inactives and workload limits require a fresh check."}
@@ -574,7 +582,7 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
         row["Simulated"]=ident in sim_ids
         row["Candidate appearances"]=candidate_counts[ident]
         row["Selected appearances"]=selected_counts[ident]
-        row["Post-simulation candidate reason"]=(player_opportunity_evidence(player)[1] if player else "Not in prepared candidate pool")
+        row["Post-simulation candidate reason"]=(player_opportunity_evidence(player)[1] if player else ("Below minimum projected points" if ident in projection_floor_excluded_ids else "Not in prepared candidate pool"))
     summary = []
     for index, entry in enumerate(ranked, 1):
         roster = entry["candidate"]["players"]
