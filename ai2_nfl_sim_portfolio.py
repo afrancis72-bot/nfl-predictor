@@ -80,10 +80,10 @@ def _solve_joint_portfolio(scored, *, count, premium_count, max_exposure,
         if ident in cheap:
             add_constraint([(n + i, 1) for i in indices],
                            0, premium_value_max_appearances)
-    # Offensive pair and triple incidence constraints also imply the
-    # overall roster overlap ceiling (at most two offense + one DST shared).
-    if small_slate:
-        for group in overlap_groups(scored, max_shared=7):
+    # Enforce the same overlap ceiling as the independent final validator.
+    # A triple cap above one no longer implies the regular-slate ceiling.
+    if small_slate or triple_appearance_limit(count) > 1:
+        for group in overlap_groups(scored, max_shared=7 if small_slate else MAX_SHARED_PLAYERS):
             add_constraint([(i, 1) for i in group] + [(n + i, 1) for i in group], 0, 1)
     for size, cap in (() if small_slate else ((2, MAX_PAIR_APPEARANCES), (3, triple_appearance_limit(count)))):
         for group in combination_groups(scored, size):
