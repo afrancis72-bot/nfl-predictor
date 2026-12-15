@@ -308,18 +308,18 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
         (str(r.get("Player","")).casefold(), str(r.get("Team","")).upper()): r
         for r in role_trends if r.get("Position") == "RB"
     }
-    questionable_keys = set()
+    questionable_ids = set()
     if exclude_questionable:
         for _, row in research["players"].iterrows():
-            statuses = {str(row.get(k, "")).strip().upper() for k in ("current_status", "DK Status")}
+            statuses = {str(row.get(k, "")).strip().upper() for k in ("current_status", "DK Status", "official_game_status")}
             if statuses & {"Q", "QUESTIONABLE"}:
-                questionable_keys.add((str(row.get("Name", "")).strip().casefold(), str(row.get("TeamAbbrev", "")).strip().upper()))
+                questionable_ids.add(str(row["ID"]).strip())
     prepared = []
     from collections import Counter
     repeated_names = Counter(str(n) for n in pool["Name"])
     for player in pool.to_dict(orient="records"):
         ident = str(player["ID"])
-        if (str(player.get("Name", "")).strip().casefold(), str(player.get("TeamAbbrev", "")).strip().upper()) in questionable_keys:
+        if ident.strip() in questionable_ids:
             continue
         if ident not in means or not np.isfinite(means[ident]) or means[ident] <= 0:
             continue
@@ -557,6 +557,10 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
         "checked_utc": meta.get("checked_utc"),
         "injuries": injury_review,
         "questionable_count": int(research.get("questionable_count", 0)),
+        "exclude_questionable": bool(exclude_questionable),
+        "questionable_excluded_ids": sorted(questionable_ids),
+        "small_slate": small_slate,
+        "portfolio_exposure_limit": exposure_limit,
         "excluded_count": int(research.get("excluded_count", 0)),
         "news_feed": "No verified late-breaking news feed connected. Official game designations and published practice reports are checked; Sunday inactives and workload limits require a fresh check."}
     sim_ids=set(players["ID"].astype(str))
