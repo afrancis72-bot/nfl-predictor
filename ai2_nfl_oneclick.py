@@ -51,7 +51,7 @@ def _slate_week(saved_salaries):
 def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
                              simulation_mode="existing", availability_context=None,
                              draft_manual_review=False, draft_role_defense_strength=0.0,
-                             retain_review_worlds=False):
+                             retain_review_worlds=False, small_slate_exposure=None):
     """Build from the salary file; legacy projections argument is ignored."""
     from ai2_nfl_draft_matchup import review_strength, paired_projection_rows, draft_exposure_limit
     role_defense_strength=review_strength(draft_role_defense_strength,draft_manual_review)
@@ -65,9 +65,13 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
         raise ValueError("Simulation seed must be an integer from 0 to 2147483647")
     if not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= 150:
         raise ValueError("Choose an integer from 1 to 150 lineups")
-    exposure_limit=draft_exposure_limit(count)
     if not salaries:
         raise ValueError("Upload a DraftKings salary CSV to build lineups")
+    games = {str(row.get("Game Info", "")).split()[0] for row in parse_csv_payload(salaries[1]) if str(row.get("Game Info", "")).strip()}
+    small_slate = 0 < len(games) <= 2
+    if small_slate_exposure is not None and (not small_slate or not 0.5 <= small_slate_exposure <= 1.0):
+        raise ValueError("Small-slate exposure must be 50–100% and applies only to one or two games")
+    exposure_limit = (small_slate_exposure if small_slate_exposure is not None else .5) if small_slate else draft_exposure_limit(count)
     season, week = _slate_week(salaries)
     research = (collect_automatic_baselines(salaries, season, week, draft_redzone=True)
                 if draft_manual_review and role_defense_strength else collect_automatic_baselines(salaries, season, week))
