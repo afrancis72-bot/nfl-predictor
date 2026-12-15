@@ -63,8 +63,8 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
         raise ValueError("Availability-aware NFL builds require the verified official-source prebuild check")
     if not isinstance(seed, int) or isinstance(seed, bool) or not 0 <= seed < 2**31:
         raise ValueError("Simulation seed must be an integer from 0 to 2147483647")
-    if count not in (14, 15, 20, 50, 150):
-        raise ValueError("Choose 14, 15, 20, 50, or 150 lineups")
+    if not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= 150:
+        raise ValueError("Choose an integer from 1 to 150 lineups")
     exposure_limit=draft_exposure_limit(count)
     if not salaries:
         raise ValueError("Upload a DraftKings salary CSV to build lineups")
