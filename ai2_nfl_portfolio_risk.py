@@ -17,6 +17,10 @@ MAX_PAIR_APPEARANCES = 2
 MAX_TRIPLE_APPEARANCES = 1
 
 
+def triple_appearance_limit(lineup_count):
+    return 1 if lineup_count <= 15 else 2
+
+
 def _finite(value):
     try:
         value = float(value)
@@ -130,11 +134,11 @@ def offensive_keys(roster):
                    if str(p.get("Position","")).upper() != "DST"})
 
 
-def combination_conflicts(roster, selected_offenses):
-    """True if adding roster would reuse an offensive pair >2 or triple >1."""
+def combination_conflicts(roster, selected_offenses, *, lineup_count=15):
+    """True if adding roster would reuse an offensive pair >2 or triple above the portfolio-size limit."""
     from collections import Counter
     keys = offensive_keys(roster)
-    for size, cap in ((2, MAX_PAIR_APPEARANCES), (3, MAX_TRIPLE_APPEARANCES)):
+    for size, cap in ((2, MAX_PAIR_APPEARANCES), (3, triple_appearance_limit(lineup_count))):
         counts = Counter(sig for other in selected_offenses
                          for sig in combinations(sorted(set(other)), size))
         if any(counts[sig] >= cap for sig in combinations(keys, size)):
@@ -146,8 +150,9 @@ def portfolio_combination_violations(rosters):
     """Independent final check; DST excluded from offensive pair/triple limits."""
     from collections import Counter
     keys = [offensive_keys(roster) for roster in rosters]
+    lineup_count = len(keys)
     violations = []
-    for size, cap in ((2, MAX_PAIR_APPEARANCES), (3, MAX_TRIPLE_APPEARANCES)):
+    for size, cap in ((2, MAX_PAIR_APPEARANCES), (3, triple_appearance_limit(lineup_count))):
         counts = Counter(sig for other in keys for sig in combinations(other, size))
         violations.extend((sig, n, cap) for sig,n in counts.items() if n > cap)
     return violations
