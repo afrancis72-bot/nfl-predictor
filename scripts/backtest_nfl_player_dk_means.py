@@ -119,7 +119,8 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
              historical_target_positions=('WR',),historical_carry_strength=0.,
              learned_workload_models=None, learned_workload_audit=None,
              learned_workload_channels=('carries','targets'),
-             learned_efficiency_models=None, learned_efficiency_audit=None):
+             learned_efficiency_models=None, learned_efficiency_audit=None,
+             receiver_volatility_enabled=False, volatility_audit=None, ceiling_audit_rows=None):
     if not 0<=wr_recent_blend<=1:
         raise ValueError('Invalid recent WR blend')
     h=clean_weekly(weekly)
@@ -128,6 +129,10 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
     for week in weeks:
         rates=(make_rates(weekly,season,week,prior_seasons=0,current_team_only=True)
                if rebuild else make_rates(weekly,season,week))
+        volatility_profiles=None
+        if receiver_volatility_enabled:
+            from ai2_nfl_receiver_volatility import profiles
+            volatility_profiles=profiles(h,season,week)
         workload_factors=None
         if learned_workload_models is not None:
             from ai2_nfl_workload_training import before_week
@@ -287,10 +292,18 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                     historical_target_positions=historical_target_positions,
                     historical_carry_profiles=historical_carries,historical_carry_strength=historical_carry_strength,
                     **({'learned_workload_factors':workload_factors} if workload_factors is not None else {}),
-                    **({'learned_game_efficiency':efficiency_factors} if efficiency_factors is not None else {}))
+                    **({'learned_game_efficiency':efficiency_factors} if efficiency_factors is not None else {}),
+                    **(dict(receiver_volatility=volatility_profiles,volatility_target_season=season,
+                            volatility_target_week=week) if receiver_volatility_enabled else {}))
             except (KeyError,ValueError,TypeError,IndexError) as e:
                 failures.append(f"{season} W{week} {away}@{home}: {str(e)[:150]}")
                 continue
+            if volatility_audit is not None:
+                for team in (away,home):
+                    ledger=stat_draws.get(f'__RECEIVER_VOLATILITY__|{engine_team(team)}')
+                    if ledger is None:
+                        raise ValueError(f'Missing receiver volatility ledger: {season} W{week} {team}')
+                    volatility_audit.append(dict(season=season,week=week,game=f'{away}@{home}',team=team,sigmas=ledger))
             if learned_efficiency_audit is not None:
                 for team in (away,home):
                     ledger=stat_draws.get(f'__LEARNED_GAME_EFFICIENCY__|{engine_team(team)}')
@@ -366,6 +379,17 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                 if not np.isfinite(hist):
                     continue
                 scores=draws[:,i]
+                if ceiling_audit_rows is not None:
+                    ss=stat_draws.get(str(p['Name']),{})
+                    events={f'dk_{t}':(float(actual),scores,t) for t in (20,25,30)}
+                    if p['Position'] in ('RB','WR','TE'):
+                        y=float(pd.to_numeric(observed[0].get('receiving_yards'),errors='coerce'))
+                        if np.isfinite(y):
+                            events['receiving_100']=(y,ss['receiving_yards'],100)
+                    for event,(truth,worlds,threshold) in events.items():
+                        ceiling_audit_rows.append(dict(season=season,week=week,game=f'{away}@{home}',
+                            team=canonical_team(p['TeamAbbrev']),player=str(p['Name']),position=p['Position'],
+                            event=event,actual_event=int(truth>=threshold),probability=float(np.mean(worlds>=threshold))))
                 if wr_role_rows is not None and p["Position"]=="WR":
                     key_role=(canonical_team(p["TeamAbbrev"]),_norm_name(p["Name"]))
                     rr=receiver_row(
