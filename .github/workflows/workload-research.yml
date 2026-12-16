@@ -8,6 +8,10 @@ on:
       - 'workload_share_backtest.py'
       - 'learned_workload_backtest.py'
       - 'ai2_nfl_learned_workload.py'
+      - 'ai2_nfl_workload_training.py'
+      - 'ai2_nfl_workload_features.py'
+      - 'dfs_stats_engine.py'
+      - 'props_data.py'
       - 'tests/test_learned_workload_research.py'
       - '.github/workflows/workload-research.yml'
 jobs:
@@ -31,3 +35,9 @@ jobs:
         with:
           name: learned-workload-results
           path: learned_workload_results.csv
+      - run: OMP_NUM_THREADS=2 python ai2_nfl_workload_training.py --season 2026 --week 15 --output workload_week15_factors.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workload-week15-training
+          path: workload_week15_factors.json
+          if-no-files-found: error
