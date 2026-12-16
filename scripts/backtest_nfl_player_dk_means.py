@@ -118,7 +118,8 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
              role_defense_positions=None,historical_target_strength=0.,
              historical_target_positions=('WR',),historical_carry_strength=0.,
              learned_workload_models=None, learned_workload_audit=None,
-             learned_workload_channels=('carries','targets')):
+             learned_workload_channels=('carries','targets'),
+             learned_efficiency_models=None, learned_efficiency_audit=None):
     if not 0<=wr_recent_blend<=1:
         raise ValueError('Invalid recent WR blend')
     h=clean_weekly(weekly)
@@ -201,6 +202,10 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
             week_games=week_games.head(games_per_week)
         for _,match in week_games.iterrows():
             away,home=canonical_team(match["away_team"]),canonical_team(match["home_team"])
+            efficiency_factors=None
+            if learned_efficiency_models is not None:
+                from ai2_nfl_learned_game_efficiency import factors_for_game
+                efficiency_factors=factors_for_game(learned_efficiency_models,match)
             pool=pregame_game_pool(rates,away,home,season,week)
             if pool.empty:
                 failures.append(f"{season} W{week} {away}@{home}: no eligible prior-week QB")
@@ -281,10 +286,17 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                     historical_target_season=season,historical_target_week=week,
                     historical_target_positions=historical_target_positions,
                     historical_carry_profiles=historical_carries,historical_carry_strength=historical_carry_strength,
-                    **({'learned_workload_factors':workload_factors} if workload_factors is not None else {}))
+                    **({'learned_workload_factors':workload_factors} if workload_factors is not None else {}),
+                    **({'learned_game_efficiency':efficiency_factors} if efficiency_factors is not None else {}))
             except (KeyError,ValueError,TypeError,IndexError) as e:
                 failures.append(f"{season} W{week} {away}@{home}: {str(e)[:150]}")
                 continue
+            if learned_efficiency_audit is not None:
+                for team in (away,home):
+                    ledger=stat_draws.get(f'__LEARNED_GAME_EFFICIENCY__|{engine_team(team)}')
+                    if ledger is None or ledger!=efficiency_factors[team]:
+                        raise ValueError(f'Missing or mismatched efficiency ledger: {season} W{week} {team}')
+                    learned_efficiency_audit.append(dict(season=season,week=week,game=f'{away}@{home}',team=team,factors=ledger))
             if learned_workload_audit is not None:
                 for team in (away,home):
                     ledger=workload_ledger(stat_draws,team)
