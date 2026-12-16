@@ -120,7 +120,8 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
              learned_workload_models=None, learned_workload_audit=None,
              learned_workload_channels=('carries','targets'),
              learned_efficiency_models=None, learned_efficiency_audit=None,
-             receiver_volatility_enabled=False, volatility_audit=None, ceiling_audit_rows=None):
+             receiver_volatility_enabled=False, volatility_audit=None, ceiling_audit_rows=None,
+             explosive_pbp=None, explosive_audit=None):
     if not 0<=wr_recent_blend<=1:
         raise ValueError('Invalid recent WR blend')
     h=clean_weekly(weekly)
@@ -129,6 +130,10 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
     for week in weeks:
         rates=(make_rates(weekly,season,week,prior_seasons=0,current_team_only=True)
                if rebuild else make_rates(weekly,season,week))
+        explosive_profiles=None
+        if explosive_pbp is not None:
+            from ai2_nfl_explosive_plays import profiles as explosive_profile_builder
+            explosive_profiles=explosive_profile_builder(explosive_pbp,h,season,week)
         volatility_profiles=None
         if receiver_volatility_enabled:
             from ai2_nfl_receiver_volatility import profiles
@@ -294,10 +299,16 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                     **({'learned_workload_factors':workload_factors} if workload_factors is not None else {}),
                     **({'learned_game_efficiency':efficiency_factors} if efficiency_factors is not None else {}),
                     **(dict(receiver_volatility=volatility_profiles,volatility_target_season=season,
-                            volatility_target_week=week) if receiver_volatility_enabled else {}))
+                            volatility_target_week=week) if receiver_volatility_enabled else {}),
+                    **(dict(explosive_profiles=explosive_profiles,explosive_target_season=season,
+                            explosive_target_week=week) if explosive_pbp is not None else {}))
             except (KeyError,ValueError,TypeError,IndexError) as e:
                 failures.append(f"{season} W{week} {away}@{home}: {str(e)[:150]}")
                 continue
+            if explosive_audit is not None:
+                for team in (away,home):
+                    explosive_audit.extend(dict(season=season,week=week,game=f'{away}@{home}',team=team,**z)
+                        for z in stat_draws.get(f'__EXPLOSIVE_PLAYS__|{engine_team(team)}',[]))
             if volatility_audit is not None:
                 for team in (away,home):
                     ledger=stat_draws.get(f'__RECEIVER_VOLATILITY__|{engine_team(team)}')
@@ -386,6 +397,17 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                         y=float(pd.to_numeric(observed[0].get('receiving_yards'),errors='coerce'))
                         if np.isfinite(y):
                             events['receiving_100']=(y,ss['receiving_yards'],100)
+                    if p['Position'] in ('RB','WR','TE'):
+                        for event,fields,threshold in (
+                            ('multi_td',('receiving_tds','rushing_tds'),2),
+                            ('rushing_100',('rushing_yards',),100)):
+                            truth=[float(pd.to_numeric(observed[0].get(k),errors='coerce')) for k in fields]
+                            if np.isfinite(truth).all():
+                                events[event]=(sum(truth),sum(ss[k] for k in fields),threshold)
+                    elif p['Position']=='QB':
+                        y=float(pd.to_numeric(observed[0].get('passing_tds'),errors='coerce'))
+                        if np.isfinite(y):
+                            events['passing_3td']=(y,ss['passing_tds'],3)
                     for event,(truth,worlds,threshold) in events.items():
                         ceiling_audit_rows.append(dict(season=season,week=week,game=f'{away}@{home}',
                             team=canonical_team(p['TeamAbbrev']),player=str(p['Name']),position=p['Position'],

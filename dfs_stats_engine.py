@@ -283,7 +283,8 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                              historical_target_positions=('WR',),historical_carry_profiles=None,
                              historical_carry_strength=0., learned_workload_factors=None,
                              learned_game_efficiency=None, receiver_volatility=None,
-                             volatility_target_season=None, volatility_target_week=None):
+                             volatility_target_season=None, volatility_target_week=None,
+                             explosive_profiles=None, explosive_target_season=None, explosive_target_week=None):
     """Return (sim_players, dk_points, stat_draws).
 
     rates is the pregame player baseline produced by props_data.make_rates().
@@ -294,6 +295,12 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
     out_players=out_players or []
     # Research-only residuals trained against the same baseline football engine.
     # Disabled by default. Reject unknown, duplicate or excessive adjustments.
+    explosive={}
+    if explosive_profiles is not None:
+        if receiver_volatility is not None or possession_strength:
+            raise ValueError("Explosive experiment must be isolated from volatility and possession candidates")
+        from ai2_nfl_explosive_plays import validate as validate_explosive
+        explosive=validate_explosive(explosive_profiles,explosive_target_season,explosive_target_week)
     volatility={}
     if receiver_volatility is not None:
         if not isinstance(receiver_volatility,dict) or volatility_target_season is None or volatility_target_week is None:
@@ -1052,6 +1059,27 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                 rushyd=np.where(cc>0,rng.normal(cc*ypc,np.sqrt(np.maximum(cc,1))*max(1.8,abs(ypc)*.75),ns),0.)
                 if str(p["Position"])=="RB":
                     rushyd*=defense_factors[j]*rush_eff[j]*role_factor(p['Name'],team,opp,'rush_ypc')*game_eff.get('rb_ypc',1.)
+                if explosive_profiles is not None:
+                    from ai2_nfl_explosive_plays import draw_gains
+                    from ai2_nfl_auto_baselines import _norm_name
+                    import hashlib
+                    # Dedicated per-player RNG so extra draws do not perturb other
+                    # football outcomes; common seeds across control and candidate.
+                    for channel,opportunities,mean in (('receiving',recs,ypr),('rushing',cc,ypc)):
+                        record=explosive.get((team,_norm_name(p['Name']),channel))
+                        if record is None:
+                            continue
+                        stable=int.from_bytes(hashlib.sha256(
+                            f"{seed}|{team}|{p['Name']}|{channel}".encode()).digest()[:8],'little')
+                        yd=draw_gains(np.random.default_rng(stable),opportunities,mean,record)
+                        if channel=='receiving':
+                            recyd=yd
+                        else:
+                            yd*=defense_factors[j]*rush_eff[j]*role_factor(p['Name'],team,opp,'rush_ypc')*game_eff.get('rb_ypc',1.)
+                            rushyd=yd
+                        stat_draws.setdefault(f'__EXPLOSIVE_PLAYS__|{team}',[]).append(
+                            dict(player=str(p['Name']),channel=channel,
+                                 observations=record['observations'],explosive_rate=record['explosive_rate']))
                 player_rec[j]=(tt,recs,recyd); player_rush[j]=(cc,rushyd)
                 team_rec_yd+=recyd; team_comp+=recs
 
