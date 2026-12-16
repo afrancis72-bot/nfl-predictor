@@ -8,6 +8,13 @@ on:
       - 'scripts/backtest_nfl_receiver_volatility.py'
       - 'tests/test_receiver_volatility.py'
       - '.github/workflows/receiver-ceiling.yml'
+      - 'ai2_nfl_explosive_plays.py'
+      - 'scripts/backtest_nfl_explosive_plays.py'
+      - 'tests/test_explosive_plays.py'
+      - 'tests/test_nfl_oneclick_smoke.py'
+concurrency:
+  group: receiver-ceiling-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 jobs:
   paired:
     runs-on: ubuntu-latest
@@ -33,3 +40,43 @@ jobs:
           name: receiver-ceiling-${{ matrix.season }}
           path: ceiling-results/
           if-no-files-found: error
+  explosive-and-td:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        season: [2025, 2026]
+    env:
+      OMP_NUM_THREADS: 2
+      OPENBLAS_NUM_THREADS: 2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p test_explosive_plays.py -v
+      - run: python -m unittest discover -s tests -p test_nfl_matchup_component_simulator.py -v
+      - run: python -m scripts.backtest_nfl_explosive_plays --season ${{ matrix.season }} --output explosive-results
+      - uses: actions/upload-artifact@v4
+        with:
+          name: explosive-research-${{ matrix.season }}
+          path: explosive-results/
+          if-no-files-found: error
+  weekend-builder-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      OMP_NUM_THREADS: 2
+      OPENBLAS_NUM_THREADS: 2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - name: Verify four-entry two-game and fifteen-entry main-slate build paths
+        run: |
+          PYTHONPATH=.:tests python -m unittest -v test_nfl_oneclick_smoke.OneClickSmokeTests.test_complete_four_lineup_small_slate test_nfl_oneclick_smoke.OneClickSmokeTests.test_complete_15_lineup_portfolio
+      - run: python -m unittest discover -s tests -p test_ai2_nfl_portfolio_integration.py -v
