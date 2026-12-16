@@ -281,7 +281,8 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                              historical_target_profiles=None,historical_target_strength=0.,
                              historical_target_season=None,historical_target_week=None,
                              historical_target_positions=('WR',),historical_carry_profiles=None,
-                             historical_carry_strength=0., learned_workload_factors=None):
+                             historical_carry_strength=0., learned_workload_factors=None,
+                             learned_game_efficiency=None):
     """Return (sim_players, dk_points, stat_draws).
 
     rates is the pregame player baseline produced by props_data.make_rates().
@@ -290,6 +291,22 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
     are also shared between offense and DST.
     """
     out_players=out_players or []
+    # Research-only residuals trained against the same baseline football engine.
+    # Disabled by default. Reject unknown, duplicate or excessive adjustments.
+    efficiency={}
+    if learned_game_efficiency is not None:
+        if not isinstance(learned_game_efficiency,dict) or possession_strength:
+            raise ValueError("Invalid learned game efficiency or incompatible possession engine")
+        teams_in_pool=set(pool['TeamAbbrev'].map(_team))
+        for key,channels in learned_game_efficiency.items():
+            team_key=_team(key)
+            if team_key not in teams_in_pool or team_key in efficiency or not isinstance(channels,dict):
+                raise ValueError("Invalid learned game efficiency team")
+            if set(channels)-{'pass_ypa','catch_rate','rb_ypc'} or any(
+                isinstance(v,bool) or not isinstance(v,(int,float,np.floating))
+                or not np.isfinite(v) or not .85<=v<=1.15 for v in channels.values()):
+                raise ValueError("Invalid learned game efficiency channel or factor")
+            efficiency[team_key]=channels.copy()
     # Rebuild path: apply role evidence at the final stat-allocation stage,
     # not to the historical rates that snap and team reconciliation overwrite.
     role_effects={}
@@ -642,6 +659,9 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
             pass_td_pg=_safe(qr.get('passing_tds_pg') if qr is not None else np.nan, 1.45)
 
             skill=tx[tx.Position.astype(str).isin(['RB','WR','TE'])].copy()
+            game_eff=efficiency.get(team,{})
+            if team in efficiency:
+                stat_draws[f'__LEARNED_GAME_EFFICIENCY__|{team}']=dict(game_eff)
             defense_factors=[
                 matchup_yard_multiplier(
                     defense_profiles,opp,str(p["Position"]),
@@ -997,7 +1017,7 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                 z=rr[j]; tt=targ[:,j]
                 tr=max(_safe(z.get('targets_pg') if z is not None else np.nan,0),.1)
                 recpg=_safe(z.get('receptions_pg') if z is not None else np.nan,tr*.62)
-                catch_rate=float(np.clip(recpg/tr*role_factor(p['Name'],team,opp,'catch_rate'),.18,.92)); recs=rng.binomial(tt,catch_rate)
+                catch_rate=float(np.clip(recpg/tr*role_factor(p['Name'],team,opp,'catch_rate')*game_eff.get('catch_rate',1.),.18,.92)); recs=rng.binomial(tt,catch_rate)
                 ypr=max(2.0,_safe(z.get('receiving_yards_pg') if z is not None else np.nan,recpg*9.5)/max(recpg,.1))
                 recyd=np.where(recs>0,rng.gamma(np.maximum(recs,1)*2.2,ypr/2.2)*rng.lognormal(-.5*.14**2,.14,ns),0.)
                 cc=carr[:,j]
@@ -1009,13 +1029,13 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                     stat_draws.setdefault("__DRAFT_RUSH_EFFICIENCY__",[]).append({"player":str(p["Name"]),"team":team,"raw_ypc":float(raw_ypc),"shrunk_ypc":float(ypc),"prior_ypc":4.3,"prior_carries":40,"calibrated":False})
                 rushyd=np.where(cc>0,rng.normal(cc*ypc,np.sqrt(np.maximum(cc,1))*max(1.8,abs(ypc)*.75),ns),0.)
                 if str(p["Position"])=="RB":
-                    rushyd*=defense_factors[j]*rush_eff[j]*role_factor(p['Name'],team,opp,'rush_ypc')
+                    rushyd*=defense_factors[j]*rush_eff[j]*role_factor(p['Name'],team,opp,'rush_ypc')*game_eff.get('rb_ypc',1.)
                 player_rec[j]=(tt,recs,recyd); player_rush[j]=(cc,rushyd)
                 team_rec_yd+=recyd; team_comp+=recs
 
             # Explicit accounting-only OTHER receiver bucket.
             oth_t=targ[:,-1]
-            team_catch_rate=float(np.clip(comp_pg/max(pass_pg,1),.35,.82))
+            team_catch_rate=float(np.clip(comp_pg/max(pass_pg,1)*game_eff.get('catch_rate',1.),.35,.82))
             oth_c=rng.binomial(oth_t,team_catch_rate)
             oth_y=np.where(oth_c>0,rng.gamma(np.maximum(oth_c,1)*2.0,4.5),0.)
             team_comp+=oth_c; team_rec_yd+=oth_y
@@ -1087,7 +1107,8 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                 pass_eff*=role_factor(qname,team,opp,"pass_ypa")
                 recv_eff=[f*role_factor(p["Name"],team,opp,"receive_ypt")
                           for f,(_,p) in zip(recv_eff,skill.iterrows())]
-            if (component_strength or role_effects) and (pass_eff != 1.0 or
+            pass_eff*=game_eff.get('pass_ypa',1.)
+            if (component_strength or role_effects or game_eff) and (pass_eff != 1.0 or
                                        any(f != 1.0 for f in recv_eff)):
                 # Apply defense-induced QB pass YPA exactly once to the shared
                 # team passing yardage total. Reweight individual receiver YPT
