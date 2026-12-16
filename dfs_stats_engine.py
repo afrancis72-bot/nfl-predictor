@@ -281,7 +281,7 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                              historical_target_profiles=None,historical_target_strength=0.,
                              historical_target_season=None,historical_target_week=None,
                              historical_target_positions=('WR',),historical_carry_profiles=None,
-                             historical_carry_strength=0.):
+                             historical_carry_strength=0., learned_workload_factors=None):
     """Return (sim_players, dk_points, stat_draws).
 
     rates is the pregame player baseline produced by props_data.make_rates().
@@ -912,6 +912,18 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                     season=historical_target_season,week=historical_target_week,
                     strength=historical_carry_strength,positions=('RB',),fixed_budget=qb_carry_base)
                 stat_draws[f'__HISTORICAL_CARRY_SHARE__|{team}']=carry_diag
+            if learned_workload_factors and len(skill):
+                from ai2_nfl_learned_workload import conserve_workload
+                factors=learned_workload_factors
+                tf=[factors.get((team,_clean_name(p["Name"])),{}).get("targets",1.) for _,p in skill.iterrows()]
+                cf=[factors.get((team,_clean_name(p["Name"])),{}).get("carries",1.) if p["Position"]=="RB" else 1. for _,p in skill.iterrows()]
+                target_rates,leftover=conserve_workload(target_rates,leftover,tf)
+                carry_rates,carry_other=conserve_workload(carry_rates,carry_other,cf)
+                if not np.isclose(target_rates.sum()+leftover,post_target_budget,atol=1e-7,rtol=0) or not np.isclose(carry_rates.sum()+carry_other,post_carry_budget,atol=1e-7,rtol=0):
+                    raise ValueError("Learned workload changed team opportunity budget")
+                stat_draws[f'__LEARNED_WORKLOAD__|{team}']={
+                    'target_factors':dict(zip(skill['Name'].astype(str),tf)),
+                    'carry_factors':dict(zip(skill['Name'].astype(str),cf))}
             if role_effects and len(skill):
                 # Redistribute existing shares AFTER snaps, injuries and role allocation.
                 # Preserve the named/OTHER total; do not manufacture plays.
