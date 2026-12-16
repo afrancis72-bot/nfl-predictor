@@ -50,6 +50,16 @@ class PairedWorkloadTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             assert_application([],('carries',))
 
+    def test_engine_ledger_washington_alias(self):
+        from scripts.backtest_nfl_player_dk_means import workload_ledger
+        from ai2_nfl_matchups import canonical_team
+        ledger={'target_factors':{'Receiver':1.2},'carry_factors':{'Back':1.}}
+        stats={'__LEARNED_WORKLOAD__|WSH':ledger}
+        self.assertEqual(workload_ledger(stats,'WAS'),ledger)
+        self.assertEqual(workload_ledger(stats,'WSH'),ledger)
+        self.assertEqual(workload_ledger(stats,'BUF'),{})
+        self.assertEqual(canonical_team('WSH'),canonical_team('WAS'))
+
 
 if __name__=='__main__':
     unittest.main()
