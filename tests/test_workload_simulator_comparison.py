@@ -28,6 +28,28 @@ class PairedWorkloadTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 pair_rows(self.base,bad,self.keys,'actual',['mean','p90'])
 
+    def test_channel_isolation_and_engine_audit(self):
+        from scripts.backtest_nfl_player_dk_means import select_workload_channels
+        from scripts.backtest_nfl_workload_ablation import assert_application
+        factors={('A','p'):{'carries':1.2,'targets':.8},
+                 ('B','q'):{'targets':1.3}}
+        self.assertEqual(select_workload_channels(factors,('carries',)),
+                         {('A','p'):{'carries':1.2}})
+        self.assertEqual(select_workload_channels(factors,('targets',)),
+                         {('A','p'):{'targets':.8},('B','q'):{'targets':1.3}})
+        self.assertEqual(select_workload_channels(factors,('carries','targets')),factors)
+        self.assertEqual(factors[('A','p')]['targets'],.8)
+        for invalid in ((),('bad',),('carries','carries')):
+            with self.assertRaises(ValueError):
+                select_workload_channels(factors,invalid)
+        audit=[dict(ledger_present=True,nonneutral_by_channel={'carries':2,'targets':0})]
+        assert_application(audit,('carries',))
+        for channels in (('targets',),('carries','targets')):
+            with self.assertRaises(ValueError):
+                assert_application(audit,channels)
+        with self.assertRaises(ValueError):
+            assert_application([],('carries',))
+
 
 if __name__=='__main__':
     unittest.main()
