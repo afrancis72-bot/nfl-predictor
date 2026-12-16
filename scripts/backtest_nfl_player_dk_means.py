@@ -91,6 +91,15 @@ def actual_partial(row,position):
     return dk_classic_points(row,position)
 
 
+def select_workload_channels(factors, channels):
+    """Disable unselected channels exactly; do not refit or change other inputs."""
+    channels=tuple(channels)
+    if not channels or len(set(channels))!=len(channels) or not set(channels)<= {'carries','targets'}:
+        raise ValueError('Invalid learned workload channels')
+    return {key:{channel:float(values[channel]) for channel in channels if channel in values}
+            for key,values in factors.items() if any(channel in values for channel in channels)}
+
+
 def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
              role_share_concentration=None,market_weight=0.,receiving_td_weight=0.,
              defense_weight=0.,other_yard_strength=0.,component_strength=0.,
@@ -103,7 +112,8 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
              receiver_diagnostics=False, wr_role_strength=0., wr_recent_blend=0.,
              role_defense_positions=None,historical_target_strength=0.,
              historical_target_positions=('WR',),historical_carry_strength=0.,
-             learned_workload_models=None, learned_workload_audit=None):
+             learned_workload_models=None, learned_workload_audit=None,
+             learned_workload_channels=('carries','targets')):
     if not 0<=wr_recent_blend<=1:
         raise ValueError('Invalid recent WR blend')
     h=clean_weekly(weekly)
@@ -119,6 +129,7 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
             prior=before_week(h,season,week)
             feature_rates=make_rates(prior,season,week,current_team_only=True)
             workload_factors=forecast_factors(learned_workload_models,prior,feature_rates,season,week)
+            workload_factors=select_workload_channels(workload_factors,learned_workload_channels)
             if not workload_factors:
                 raise ValueError(f'No learned workload factors for {season} W{week}')
         historical_targets=None
@@ -272,10 +283,12 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
             if learned_workload_audit is not None:
                 for team in (away,home):
                     ledger=stat_draws.get(f'__LEARNED_WORKLOAD__|{team}',{})
-                    nonneutral=sum(abs(float(v)-1.)>1e-9 for channel in ('target_factors','carry_factors')
-                                   for v in ledger.get(channel,{}).values())
+                    nonneutral={channel:sum(abs(float(v)-1.)>1e-9
+                        for v in ledger.get(field,{}).values())
+                        for channel,field in [('targets','target_factors'),('carries','carry_factors')]}
                     learned_workload_audit.append(dict(season=season,week=week,game=f'{away}@{home}',
-                        team=team,ledger_present=bool(ledger),nonneutral_channels=nonneutral))
+                        team=team,ledger_present=bool(ledger),nonneutral_channels=sum(nonneutral.values()),
+                        nonneutral_by_channel=nonneutral))
             observations=h[(h["season"].eq(season))&
                            (h["week"].eq(week))&
                            h["recent_team"].map(canonical_team).isin((away,home))].copy()
