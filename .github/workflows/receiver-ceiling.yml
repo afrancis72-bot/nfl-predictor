@@ -12,6 +12,9 @@ on:
       - 'scripts/backtest_nfl_explosive_plays.py'
       - 'tests/test_explosive_plays.py'
       - 'tests/test_nfl_oneclick_smoke.py'
+      - 'scripts/backtest_nfl_combined_engine.py'
+      - 'tests/test_combined_nfl_engine.py'
+      - 'ai2_nfl_simulation_adapter.py'
 concurrency:
   group: receiver-ceiling-pr-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -80,3 +83,28 @@ jobs:
         run: |
           PYTHONPATH=.:tests python -m unittest -v test_nfl_oneclick_smoke.OneClickSmokeTests.test_complete_four_lineup_small_slate test_nfl_oneclick_smoke.OneClickSmokeTests.test_complete_15_lineup_portfolio
       - run: python -m unittest discover -s tests -p test_ai2_nfl_portfolio_integration.py -v
+  combined-engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        season: [2025, 2026]
+    env:
+      OMP_NUM_THREADS: 2
+      OPENBLAS_NUM_THREADS: 2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p test_combined_nfl_engine.py -v
+      - run: python -m unittest discover -s tests -p test_ai2_nfl_simulation_adapter.py -v
+      - run: python -m unittest discover -s tests -p test_workload_simulator_comparison.py -v
+      - run: python -m scripts.backtest_nfl_combined_engine --season ${{ matrix.season }} --output combined-results
+      - uses: actions/upload-artifact@v4
+        with:
+          name: combined-engine-${{ matrix.season }}
+          path: combined-results/
+          if-no-files-found: error
