@@ -102,7 +102,8 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
              historical_spreads=False, draft_personnel=False, coverage_rows=None,
              receiver_diagnostics=False, wr_role_strength=0., wr_recent_blend=0.,
              role_defense_positions=None,historical_target_strength=0.,
-             historical_target_positions=('WR',),historical_carry_strength=0.):
+             historical_target_positions=('WR',),historical_carry_strength=0.,
+             learned_workload_models=None, learned_workload_audit=None):
     if not 0<=wr_recent_blend<=1:
         raise ValueError('Invalid recent WR blend')
     h=clean_weekly(weekly)
@@ -111,6 +112,15 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
     for week in weeks:
         rates=(make_rates(weekly,season,week,prior_seasons=0,current_team_only=True)
                if rebuild else make_rates(weekly,season,week))
+        workload_factors=None
+        if learned_workload_models is not None:
+            from ai2_nfl_workload_training import before_week
+            from ai2_nfl_workload_features import forecast_factors
+            prior=before_week(h,season,week)
+            feature_rates=make_rates(prior,season,week,current_team_only=True)
+            workload_factors=forecast_factors(learned_workload_models,prior,feature_rates,season,week)
+            if not workload_factors:
+                raise ValueError(f'No learned workload factors for {season} W{week}')
         historical_targets=None
         if historical_target_strength:
             from ai2_nfl_historical_target_share import historical_target_shares
@@ -254,10 +264,18 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                     historical_target_strength=historical_target_strength,
                     historical_target_season=season,historical_target_week=week,
                     historical_target_positions=historical_target_positions,
-                    historical_carry_profiles=historical_carries,historical_carry_strength=historical_carry_strength)
+                    historical_carry_profiles=historical_carries,historical_carry_strength=historical_carry_strength,
+                    **({'learned_workload_factors':workload_factors} if workload_factors is not None else {}))
             except (KeyError,ValueError,TypeError,IndexError) as e:
                 failures.append(f"{season} W{week} {away}@{home}: {str(e)[:150]}")
                 continue
+            if learned_workload_audit is not None:
+                for team in (away,home):
+                    ledger=stat_draws.get(f'__LEARNED_WORKLOAD__|{team}',{})
+                    nonneutral=sum(abs(float(v)-1.)>1e-9 for channel in ('target_factors','carry_factors')
+                                   for v in ledger.get(channel,{}).values())
+                    learned_workload_audit.append(dict(season=season,week=week,game=f'{away}@{home}',
+                        team=team,ledger_present=bool(ledger),nonneutral_channels=nonneutral))
             observations=h[(h["season"].eq(season))&
                            (h["week"].eq(week))&
                            h["recent_team"].map(canonical_team).isin((away,home))].copy()
