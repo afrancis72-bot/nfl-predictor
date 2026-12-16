@@ -24,7 +24,7 @@ from ai2_nfl_role_defense_engine import role_channel_profiles, apply_role_defens
 from ai2_nfl_game_matchup import team_defense_game_profiles
 from ai2_nfl_pbp_drives import pregame_possession_profiles
 from ai2_nfl_redzone_usage import pregame_redzone_profiles
-from dfs_stats_engine import simulate_stat_driven_dfs
+from dfs_stats_engine import simulate_stat_driven_dfs, _team as engine_team
 from ai2_nfl_opportunity_audit import extract_player_stats
 from ai2_nfl_wr_role_audit import (pregame_receiver_ranks,receiver_row,team_other_row)
 from props_data import fetch_weekly, clean_weekly, make_rates, dk_classic_points
@@ -89,6 +89,11 @@ def pregame_game_pool(rates, away, home, season, week):
 
 def actual_partial(row,position):
     return dk_classic_points(row,position)
+
+
+def workload_ledger(stat_draws, team):
+    """The schedule uses WAS; the simulator stores its ledger under WSH."""
+    return stat_draws.get(f'__LEARNED_WORKLOAD__|{engine_team(team)}',{})
 
 
 def select_workload_channels(factors, channels):
@@ -282,12 +287,12 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                 continue
             if learned_workload_audit is not None:
                 for team in (away,home):
-                    ledger=stat_draws.get(f'__LEARNED_WORKLOAD__|{team}',{})
+                    ledger=workload_ledger(stat_draws,team)
                     nonneutral={channel:sum(abs(float(v)-1.)>1e-9
                         for v in ledger.get(field,{}).values())
                         for channel,field in [('targets','target_factors'),('carries','carry_factors')]}
                     learned_workload_audit.append(dict(season=season,week=week,game=f'{away}@{home}',
-                        team=team,ledger_present=bool(ledger),nonneutral_channels=sum(nonneutral.values()),
+                        team=team,engine_team=engine_team(team),ledger_present=bool(ledger),nonneutral_channels=sum(nonneutral.values()),
                         nonneutral_by_channel=nonneutral))
             observations=h[(h["season"].eq(season))&
                            (h["week"].eq(week))&
@@ -305,7 +310,7 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                         pool=pool,observations=observations,stat_draws=stat_draws,
                         history_ranked=role_groups.get(team,[])))
             if coverage_rows is not None:
-                predicted={( _norm_name(p['Name']),p['TeamAbbrev'],p['Position']) for _,p in players.iterrows() if p['Position']!='DST'}
+                predicted={( _norm_name(p['Name']),canonical_team(p['TeamAbbrev']),p['Position']) for _,p in players.iterrows() if p['Position']!='DST'}
                 coverage_rows.append(dict(week=week,game=f'{away}@{home}',projected=len(predicted),
                     actual_offense=len(lookup),matched=sum(len(lookup.get(k,[]))==1 for k in predicted),
                     market_available=tuple(sorted((away,home))) in market_totals,
@@ -326,7 +331,7 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
             for i,p in players.iterrows():
                 if p["Position"]=="DST":
                     continue
-                k=(_norm_name(p["Name"]),p["TeamAbbrev"],p["Position"])
+                k=(_norm_name(p["Name"]),canonical_team(p["TeamAbbrev"]),p["Position"])
                 observed=lookup.get(k,[])
                 if len(observed)!=1:
                     continue
@@ -350,10 +355,10 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                     continue
                 scores=draws[:,i]
                 if wr_role_rows is not None and p["Position"]=="WR":
-                    key_role=(p["TeamAbbrev"],_norm_name(p["Name"]))
+                    key_role=(canonical_team(p["TeamAbbrev"]),_norm_name(p["Name"]))
                     rr=receiver_row(
-                        player=p["Name"],team=p["TeamAbbrev"],
-                        opponent=(home if p["TeamAbbrev"]==away else away),
+                        player=p["Name"],team=canonical_team(p["TeamAbbrev"]),
+                        opponent=(home if canonical_team(p["TeamAbbrev"])==away else away),
                         season=season,week=week,game=f"{away}@{home}",
                         observed=observed[0],prior=pre,
                         simulated_stats=stat_draws.get(str(p["Name"])),
@@ -364,7 +369,7 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                 if stat_audit_rows is not None:
                     player_name=str(p["Name"])
                     stat_audit_rows.extend(extract_player_stats(
-                        player=player_name,team=p["TeamAbbrev"],
+                        player=player_name,team=canonical_team(p["TeamAbbrev"]),
                         position=p["Position"],game=f"{away}@{home}",
                         season=season,week=week,observed=observed[0],
                         prior=pre,simulated_stats=stat_draws.get(player_name),
@@ -380,13 +385,13 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                                 receiver_detail["actual_"+field]=float(pd.to_numeric(observed[0].get(field),errors="coerce"))
                                 receiver_detail["prior_"+field]=float(pd.to_numeric(pre.get(field+"_pg"),errors="coerce"))
                         if p["Position"]=="WR":
-                            ri=role_ranks.get((p["TeamAbbrev"],_norm_name(p["Name"])),{})
+                            ri=role_ranks.get((canonical_team(p["TeamAbbrev"]),_norm_name(p["Name"])),{})
                             receiver_detail["wr_role"]=ri.get("role","UNRESOLVED")
                 results.append({
                     **receiver_detail,
                     "season":season,"week":week,"player":p["Name"],
-                    "team":p["TeamAbbrev"],"position":p["Position"],
-                    "game":f"{away}@{home}","opponent":(home if p["TeamAbbrev"]==away else away),
+                    "team":canonical_team(p["TeamAbbrev"]),"position":p["Position"],
+                    "game":f"{away}@{home}","opponent":(home if canonical_team(p["TeamAbbrev"])==away else away),
                     "actual_partial_dk":float(actual),
                     "history_mean_partial_dk":float(hist),
                     "simulated_mean_dk":float(np.mean(scores)),
