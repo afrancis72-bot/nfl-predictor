@@ -1,0 +1,18 @@
+name: Workload research validation
+on:
+  pull_request:
+    paths:
+      - 'ai2_nfl_simulation_adapter.py'
+      - 'ai2_nfl_historical_target_share.py'
+      - 'tests/test_workload_share_research.py'
+      - '.github/workflows/workload-research.yml'
+jobs:
+  workload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p test_workload_share_research.py -v
