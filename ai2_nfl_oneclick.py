@@ -425,7 +425,11 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
         except ValueError as exc:
             errors.append(str(exc))
     else:
-        raise ValueError("The model could not produce qualifying lineups: " + errors[-1])
+        raise ValueError("The model could not produce qualifying lineups: " + errors[-1]
+            + (f"; small-slate requested exposure={exposure_limit:.0%}; "
+               f"scored candidates={qb_selection_diagnostics.get('simulated_candidate_count','unknown')}; "
+               f"additional legal candidates retained={qb_selection_diagnostics.get('small_slate_additional_legal_candidates',0)}"
+               if small_slate else ""))
     mip_report["selected_candidates"]=sum(x["candidate"].get("candidate_origin")=="CLAUDE_MIP" for x in ranked)
     mip_report["selected_lineup_numbers"]=[i for i,x in enumerate(ranked,1) if x["candidate"].get("candidate_origin")=="CLAUDE_MIP"]
     # Explain every verified QB's journey from salary slate / eligible WR-TE

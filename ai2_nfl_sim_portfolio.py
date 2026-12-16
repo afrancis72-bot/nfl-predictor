@@ -333,6 +333,23 @@ def select_simulated_portfolio(candidates, players, draws, count=20,
             current_keys.add(signature)
             already_for_rb.append(keys)
             need-=1
+    # Two-game slates can lose all feasible four-entry combinations when
+    # the shortlist preserves RB alternatives but drops complementary WR,
+    # TE or DST combinations. Retain ALL already legal alternatives within
+    # the existing RB rescue quality bounds, only on small slates.
+    # No change to final exposure, salary, role, overlap or DST constraints.
+    small_slate_rescued=0
+    if small_slate:
+        for item in all_scored:
+            if (efficient(item)<efficiency_floor*.75
+                    or item["simulated_p99"]<best_p99*.70):
+                continue
+            signature=tuple(sorted(str(p["ID"]) for p in item["candidate"]["players"]))
+            if signature in current_keys:
+                continue
+            current.append(item)
+            current_keys.add(signature)
+            small_slate_rescued+=1
     scored=current
     after=Counter()
     for item in scored:
@@ -359,6 +376,7 @@ def select_simulated_portfolio(candidates, players, draws, count=20,
                 if str(p.get("Position","")).upper()=="RB"}),
             "simulated_candidate_count":sum(by_qb_before.values()),
             "retained_candidate_count":len(scored),
+            "small_slate_additional_legal_candidates":small_slate_rescued,
         })
     limit = max(1, int(np.floor(count * max_exposure)))
     opposing_dst_budget = opposing_dst_lineup_budget(count)
