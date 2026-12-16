@@ -19,6 +19,8 @@ on:
       - 'ai2_nfl_oneclick.py'
       - 'unified_app.py'
       - 'tests/test_combined_nfl_draft.py'
+      - 'scripts/validate_week15_combined_draft.py'
+      - 'tests/fixtures/2026_week15_*_dk_slate.csv'
 concurrency:
   group: receiver-ceiling-pr-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -117,3 +119,27 @@ jobs:
           name: combined-engine-${{ matrix.season }}
           path: combined-results/
           if-no-files-found: error
+  week15-real-slate-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        day: [sunday, saturday]
+    env:
+      OMP_NUM_THREADS: 2
+      OPENBLAS_NUM_THREADS: 2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - name: Real salary fixture review-only application validation
+        run: python -m scripts.validate_week15_combined_draft --day ${{ matrix.day }} --output week15-review
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: week15-${{ matrix.day }}-REVIEW-ONLY
+          path: week15-review/
+          if-no-files-found: warn
