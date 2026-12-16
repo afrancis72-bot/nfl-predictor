@@ -58,11 +58,25 @@ def report_for(dk, stats):
         stats_by_position={f'{p}.{s}':sg(g) for (p,s),g in stats.groupby(['position','stat'])})
 
 
-def run(season,window,out):
+def load_season_inputs(season):
     history=fetch_weekly(range(2023,season+1))
     schedule=pd.read_csv(GAMES_SOURCE)
     snaps=fetch_snap_counts([season])
     models,manifest=fit_pregame(history,season,1)
+    return history,schedule,snaps,models,manifest
+
+
+def run_season(season,out):
+    # Both windows must consume the exact same in-memory feed snapshot and
+    # fitted model, not independent downloads of mutable historical releases.
+    inputs=load_season_inputs(season)
+    print('FROZEN_SEASON_TRAINING',season,json.dumps(inputs[-1],allow_nan=False),flush=True)
+    for window in WINDOWS:
+        run_window(season,window,out/f'workload-ablation-{season}-{window}',inputs)
+
+
+def run_window(season,window,out,inputs):
+    history,schedule,snaps,models,manifest=inputs
     weeks=WINDOWS[window]
     options=dict(n_sims=1000,games_per_week=6,**OPTIONS)
     base_stats,base_cov=[],[]
@@ -101,7 +115,8 @@ def aggregate(root,out):
         parts=[root/f'workload-ablation-{season}-{w}' for w in WINDOWS]
         manifests=[json.loads((p/'report.json').read_text()) for p in parts]
         if len({m['training']['training_sha256'] for m in manifests})!=1:
-            raise ValueError('Training inputs differ across season windows')
+            raise ValueError(f'Training inputs differ across {season} windows: '+
+                str([(m['window'],m['training']['training_sha256']) for m in manifests]))
         entry=dict(windows={m['window']:dict(weeks=m['weeks'],skipped_games=m['skipped_games'])
                             for m in manifests},modes={})
         for mode in MODES:
@@ -129,7 +144,10 @@ if __name__=='__main__':
     args=parser.parse_args()
     if args.aggregate:
         aggregate(args.aggregate,args.output)
-    elif args.season and args.window:
-        run(args.season,args.window,args.output)
+    elif args.season:
+        if args.window:
+            run_window(args.season,args.window,args.output,load_season_inputs(args.season))
+        else:
+            run_season(args.season,args.output)
     else:
-        parser.error('Supply season and window, or aggregate')
+        parser.error('Supply season (optionally window), or aggregate')
