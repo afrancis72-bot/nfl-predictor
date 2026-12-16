@@ -56,3 +56,21 @@ def multipliers(models, feats, positions):
 def combine(a, b):
     return tuple({p: x.get(p, 1.0) * y.get(p, 1.0) for p in {*x, *y}} for x, y in zip(a, b))
 
+
+
+def conserve_workload(values, other, factors):
+    """Reweight named skill players and OTHER; QB carries remain outside this budget."""
+    values=np.asarray(values,dtype=float)
+    factors=np.asarray(factors,dtype=float)
+    other=float(other)
+    if values.shape!=factors.shape or not np.all(np.isfinite(values)) or not np.all(np.isfinite(factors)) or not np.isfinite(other):
+        raise ValueError("Invalid workload inputs")
+    if np.any(values<0) or other<0 or np.any(factors<.4) or np.any(factors>2.5):
+        raise ValueError("Invalid workload bounds")
+    budget=float(values.sum()+other)
+    adjusted=values*factors
+    total=float(adjusted.sum()+other)
+    if total==0 or np.all(factors==1):
+        return values.copy(),other
+    scale=budget/total
+    return adjusted*scale,other*scale
