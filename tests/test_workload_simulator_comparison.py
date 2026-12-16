@@ -60,6 +60,20 @@ class PairedWorkloadTest(unittest.TestCase):
         self.assertEqual(workload_ledger(stats,'BUF'),{})
         self.assertEqual(canonical_team('WSH'),canonical_team('WAS'))
 
+    def test_both_windows_share_single_training_and_input_snapshot(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from scripts import backtest_nfl_workload_ablation as ablation
+        frozen=(object(),object(),object(),object(),{'training_sha256':'same'})
+        with patch.object(ablation,'load_season_inputs',return_value=frozen) as load, \
+             patch.object(ablation,'run_window') as run:
+            ablation.run_season(2026,Path('out'))
+            load.assert_called_once_with(2026)
+            self.assertEqual(run.call_count,2)
+            self.assertEqual([c.args[1] for c in run.call_args_list],['early','late'])
+            for call in run.call_args_list:
+                self.assertIs(call.args[3],frozen)
+
 
 if __name__=='__main__':
     unittest.main()
