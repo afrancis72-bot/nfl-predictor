@@ -18,3 +18,16 @@ class LearnedWorkloadResearch(unittest.TestCase):
         self.assertAlmostEqual(carries['back'],1.2,places=5)
         self.assertAlmostEqual(targets['receiver'],1.2,places=5)
         self.assertTrue(all(.4<=v<=2.5 for v in [*targets.values(),*carries.values()]))
+
+
+    def test_conservation(self):
+        from ai2_nfl_learned_workload import conserve_workload
+        v,o=conserve_workload([12,8],5,[1.5,.5])
+        self.assertAlmostEqual(sum(v)+o,25)
+        self.assertGreater(v[0],12)
+        self.assertLess(v[1],8)
+        v,o=conserve_workload([12,8],5,[1,1])
+        np.testing.assert_array_equal(v,[12,8])
+        self.assertEqual(o,5)
+        with self.assertRaises(ValueError):
+            conserve_workload([12,8],5,[3,1])
