@@ -13,6 +13,21 @@ from scripts.backtest_nfl_learned_workload_simulator import OPTIONS,KEYS,STATS,p
 from scripts.backtest_nfl_workload_ablation import report_for,DK_FIELDS,STAT_FIELDS
 from scripts.backtest_nfl_receiver_volatility import event_grade
 
+MODES=('explosive','redzone_only','catch_td_only')
+
+
+def mode_options(mode,pbp,audit):
+    # The existing engine deliberately rejects simultaneous red-zone and
+    # historical TD weights. Test each separately; do not bypass that guard.
+    if mode=='explosive':
+        return dict(explosive_pbp=pbp,explosive_audit=audit)
+    if mode=='redzone_only':
+        return dict(redzone_pbp=pbp,redzone_strength=.5)
+    if mode=='catch_td_only':
+        return dict(receiving_td_weight=.5)
+    raise ValueError('Unknown research mode')
+
+
 def run(season,out):
     history=fetch_weekly([season-1,season])
     schedule=pd.read_csv(GAMES_SOURCE)
@@ -28,13 +43,17 @@ def run(season,out):
     base,bs,bc,be,err=sample()
     out.mkdir(parents=True,exist_ok=True)
     reports={}
-    for mode in ('explosive','td_allocation'):
+    for mode in MODES:
         audit=[]
-        kw=(dict(explosive_pbp=pbp,explosive_audit=audit) if mode=='explosive'
-            else dict(redzone_pbp=pbp,redzone_strength=.5,receiving_td_weight=.5))
+        kw=mode_options(mode,pbp,audit)
         new,ns,nc,ne,err2=sample(**kw)
         if err!=err2 or bc!=nc:
-            raise ValueError('Different historical evaluation cohort')
+            base_games={(z['week'],z['game']) for z in bc}
+            new_games={(z['week'],z['game']) for z in nc}
+            raise ValueError(f'{mode}: Different historical evaluation cohort; '
+                f'baseline errors={err[:8]}; candidate errors={err2[:8]}; '
+                f'missing games={sorted(base_games-new_games)[:8]}; '
+                f'extra games={sorted(new_games-base_games)[:8]}')
         if mode=='explosive' and (not audit or set(z['channel'] for z in audit)!={'receiving','rushing'}):
             raise ValueError('Missing applied per-play gain evidence')
         dk=pair_rows(base,new,KEYS,'actual_partial_dk',DK_FIELDS)
@@ -46,7 +65,7 @@ def run(season,out):
             application_count=len(audit),research_only=True,production_approved=False,
             limitations=['Reconstructed pools and partial offensive DK scoring.',
                          'Empirical gains normalized to existing pregame means and reconciled to QB yards.',
-                         'TD arm uses existing red-zone and catch-TD weights, not a new team scoring model.',
+                         'TD arms separately test existing red-zone and catch-TD weights, not a new team scoring model.',
                          'No candidate stacking or tuning on 2025/26 results; retrospective evidence only.'])
         dk.to_csv(out/f'{mode}_dk.csv',index=False)
         stats.to_csv(out/f'{mode}_stats.csv',index=False)

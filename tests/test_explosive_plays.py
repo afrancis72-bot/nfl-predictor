@@ -41,6 +41,18 @@ class ExplosiveTests(unittest.TestCase):
         total+=new['__OTHER_RECEIVER__|AAA']['receiving_yards']
         np.testing.assert_allclose(total,new['QAAA']['passing_yards'],atol=.003)
         self.assertFalse(np.array_equal(old['WAAA']['receiving_yards'],new['WAAA']['receiving_yards']))
+    def test_td_modes_are_isolated_and_guard_preserved(self):
+        from scripts.backtest_nfl_explosive_plays import mode_options, MODES
+        self.assertEqual(set(MODES),{'explosive','redzone_only','catch_td_only'})
+        for mode in MODES:
+            opts=mode_options(mode,object(),[])
+            self.assertFalse(opts.get('redzone_strength',0) and opts.get('receiving_td_weight',0))
+        self.assertEqual(mode_options('redzone_only',None,[])['redzone_strength'],.5)
+        self.assertEqual(mode_options('catch_td_only',None,[])['receiving_td_weight'],.5)
+        pool,rates=sim_fixture()
+        with self.assertRaisesRegex(ValueError,'cannot stack'):
+            simulate_stat_driven_dfs(pool,rates,n_sims=40,redzone_strength=.5,receiving_td_weight=.5)
+
     def test_pregame_pbp_only(self):
         weekly=pd.DataFrame([dict(season=2026,week=1,player_id='p',player_name='WAAA',
             recent_team='AAA',position='WR')])

@@ -42,7 +42,7 @@ jobs:
           if-no-files-found: error
   explosive-and-td:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
