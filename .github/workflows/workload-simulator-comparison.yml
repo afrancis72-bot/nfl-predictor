@@ -1,0 +1,37 @@
+name: Paired learned workload simulator comparison
+on:
+  pull_request:
+    paths:
+      - 'scripts/backtest_nfl_learned_workload_simulator.py'
+      - 'scripts/backtest_nfl_player_dk_means.py'
+      - 'tests/test_workload_simulator_comparison.py'
+      - 'ai2_nfl_workload_training.py'
+      - 'ai2_nfl_workload_features.py'
+      - 'ai2_nfl_learned_workload.py'
+      - 'dfs_stats_engine.py'
+      - '.github/workflows/workload-simulator-comparison.yml'
+jobs:
+  paired:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        season: [2025, 2026]
+    env:
+      OMP_NUM_THREADS: 2
+      OPENBLAS_NUM_THREADS: 2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p test_workload_simulator_comparison.py -v
+      - run: python -m unittest discover -s tests -p test_nfl_player_dk_means_holdout.py -v
+      - run: python -m scripts.backtest_nfl_learned_workload_simulator --season ${{ matrix.season }} --output paired-workload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paired-workload-${{ matrix.season }}
+          path: paired-workload/
+          if-no-files-found: error
