@@ -5,6 +5,7 @@ on:
       - 'ai2_nfl_simulation_adapter.py'
       - 'ai2_nfl_historical_target_share.py'
       - 'tests/test_workload_share_research.py'
+      - 'workload_share_backtest.py'
       - '.github/workflows/workload-research.yml'
 jobs:
   workload:
@@ -16,3 +17,8 @@ jobs:
           python-version: '3.11'
       - run: pip install -r requirements.txt
       - run: python -m unittest discover -s tests -p test_workload_share_research.py -v
+      - run: python workload_share_backtest.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workload-component-results
+          path: workload_component_results.csv
