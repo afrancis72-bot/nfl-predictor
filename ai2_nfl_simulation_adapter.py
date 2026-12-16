@@ -29,7 +29,10 @@ def run_verified_stat_simulation(pool, rates, *, n_sims=10000, seed=20261022, ou
                                  football_availability_snapshots=None,
                                  football_availability_as_of_utc=None,
                                  draft_personnel=False, market_game_totals=None,
-                                 market_weight=0.):
+                                 market_weight=0., historical_target_profiles=None,
+                                 historical_target_strength=0., historical_carry_profiles=None,
+                                 historical_carry_strength=0., historical_target_season=None,
+                                 historical_target_week=None, historical_target_positions=('WR',)):
     """Run the existing game-level engine only on explicitly verified inputs.
 
     Returns the engine's (players, points matrix, stat draws) without marking
@@ -224,6 +227,24 @@ def run_verified_stat_simulation(pool, rates, *, n_sims=10000, seed=20261022, ou
         football_options["draft_personnel"]=True
     if market_weight:
         football_options.update(market_game_totals=market_game_totals,market_weight=market_weight)
+    # Research-only opt-in; neutral callers retain the existing engine behavior.
+    for strength in (historical_target_strength, historical_carry_strength):
+        if not np.isfinite(strength) or not 0 <= strength <= 1:
+            raise ValueError("Invalid historical workload strength")
+    if historical_target_strength or historical_carry_strength:
+        if historical_target_season is None or historical_target_week is None:
+            raise ValueError("Historical workload requires a dated forecast")
+        for strength, profiles in ((historical_target_strength, historical_target_profiles),
+                                   (historical_carry_strength, historical_carry_profiles)):
+            if strength and not isinstance(profiles, dict):
+                raise ValueError("Historical workload requires measured profiles")
+        football_options.update(historical_target_profiles=historical_target_profiles,
+            historical_target_strength=historical_target_strength,
+            historical_carry_profiles=historical_carry_profiles,
+            historical_carry_strength=historical_carry_strength,
+            historical_target_season=historical_target_season,
+            historical_target_week=historical_target_week,
+            historical_target_positions=historical_target_positions)
     players,scores,stat_draws=simulate_stat_driven_dfs(
                                     active, role_rates, n_sims=int(n_sims),
                                     seed=int(seed), out_players=out_players,
