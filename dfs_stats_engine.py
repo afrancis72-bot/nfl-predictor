@@ -282,7 +282,8 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                              historical_target_season=None,historical_target_week=None,
                              historical_target_positions=('WR',),historical_carry_profiles=None,
                              historical_carry_strength=0., learned_workload_factors=None,
-                             learned_game_efficiency=None):
+                             learned_game_efficiency=None, receiver_volatility=None,
+                             volatility_target_season=None, volatility_target_week=None):
     """Return (sim_players, dk_points, stat_draws).
 
     rates is the pregame player baseline produced by props_data.make_rates().
@@ -293,6 +294,24 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
     out_players=out_players or []
     # Research-only residuals trained against the same baseline football engine.
     # Disabled by default. Reject unknown, duplicate or excessive adjustments.
+    volatility={}
+    if receiver_volatility is not None:
+        if not isinstance(receiver_volatility,dict) or volatility_target_season is None or volatility_target_week is None:
+            raise ValueError("Receiver volatility requires dated pregame evidence")
+        for key,row in receiver_volatility.items():
+            if not isinstance(key,tuple) or len(key)!=2 or not isinstance(row,dict):
+                raise ValueError("Invalid receiver volatility identity")
+            sigma=float(row['sigma'])
+            if (not np.isfinite(sigma) or not .08<=sigma<=.55
+                or row['observed_games']<4 or row['observed_catches']<16
+                or row['target_season']!=volatility_target_season
+                or row['target_week']!=volatility_target_week
+                or not 1<=row['latest_week']<volatility_target_week):
+                raise ValueError("Invalid or future receiver volatility evidence")
+            canonical=(_team(key[0]),_clean_name(key[1]))
+            if canonical in volatility:
+                raise ValueError("Duplicate receiver volatility identity")
+            volatility[canonical]=sigma
     efficiency={}
     if learned_game_efficiency is not None:
         if not isinstance(learned_game_efficiency,dict) or possession_strength:
@@ -1019,7 +1038,10 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                 recpg=_safe(z.get('receptions_pg') if z is not None else np.nan,tr*.62)
                 catch_rate=float(np.clip(recpg/tr*role_factor(p['Name'],team,opp,'catch_rate')*game_eff.get('catch_rate',1.),.18,.92)); recs=rng.binomial(tt,catch_rate)
                 ypr=max(2.0,_safe(z.get('receiving_yards_pg') if z is not None else np.nan,recpg*9.5)/max(recpg,.1))
-                recyd=np.where(recs>0,rng.gamma(np.maximum(recs,1)*2.2,ypr/2.2)*rng.lognormal(-.5*.14**2,.14,ns),0.)
+                sigma=volatility.get((team,_clean_name(p['Name'])),.14)
+                if receiver_volatility is not None:
+                    stat_draws.setdefault(f'__RECEIVER_VOLATILITY__|{team}',{})[str(p['Name'])]=sigma
+                recyd=np.where(recs>0,rng.gamma(np.maximum(recs,1)*2.2,ypr/2.2)*rng.lognormal(-.5*sigma**2,sigma,ns),0.)
                 cc=carr[:,j]
                 cpg=max(_safe(z.get('carries_pg') if z is not None else np.nan,0),.1)
                 ypc=_safe(z.get('rushing_yards_pg') if z is not None else np.nan,cpg*4.1)/cpg
