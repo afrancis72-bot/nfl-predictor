@@ -1,0 +1,31 @@
+name: Learned game condition efficiency research
+on:
+  pull_request:
+    paths:
+      - 'ai2_nfl_learned_game_efficiency.py'
+      - 'scripts/backtest_nfl_learned_game_efficiency.py'
+      - 'scripts/backtest_nfl_player_dk_means.py'
+      - 'tests/test_learned_game_efficiency.py'
+      - 'dfs_stats_engine.py'
+      - '.github/workflows/learned-game-efficiency.yml'
+jobs:
+  paired:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      OMP_NUM_THREADS: 2
+      OPENBLAS_NUM_THREADS: 2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p test_learned_game_efficiency.py -v
+      - run: python -m unittest discover -s tests -p test_nfl_matchup_component_simulator.py -v
+      - run: python -m scripts.backtest_nfl_learned_game_efficiency
+      - uses: actions/upload-artifact@v4
+        with:
+          name: learned-game-efficiency-results
+          path: learned-efficiency-results/
+          if-no-files-found: error
