@@ -286,6 +286,12 @@ else:
                         }
                     nfl_engine_mode,auto_reason=select_nfl_engine_from_sources(
                         new_source_context)
+                    # Research branch only: automatic pregame source snapshot once
+                    # per build, shared by every seed. Certified mode unchanged.
+                    combined_inputs=None
+                    if not release_ready:
+                        from ai2_nfl_combined_draft import load_combined_inputs
+                        combined_inputs=load_combined_inputs(year,slate_week)
                     if int(requested_count) == 40:
                         from ai2_nfl_core_diversifier import diversify_40_from_stat_simulation
                         source_seeds = list(dict.fromkeys((int(seed_one),47,89)))
@@ -296,6 +302,8 @@ else:
                             simulation_mode=nfl_engine_mode,
                             availability_context=new_source_context,
                             draft_manual_review=not release_ready,
+                            draft_combined_engine=not release_ready,
+                            combined_inputs=combined_inputs,
                             draft_role_defense_strength=role_strength,
                             small_slate_exposure=small_slate_exposure_ui / 100,
                             exclude_questionable=exclude_questionable_ui,
@@ -312,6 +320,7 @@ else:
                             role_anomalies=roles)
                         output_one=dict(sources[0])
                         output_one["paired_matchup_projections"]=[row for source in sources for row in source.get("paired_matchup_projections",[])]
+                        output_one["paired_combined_projections"]=[row for source in sources for row in source.get("paired_combined_projections",[])]
                         output_one["ranked"]=diversified
                         output_one["core_diversification_diagnostics"]=coverage
                         output_one["core_diversification_seeds"]=source_seeds
@@ -342,6 +351,8 @@ else:
                             simulation_mode=nfl_engine_mode,
                             availability_context=new_source_context,
                             draft_manual_review=not release_ready,
+                            draft_combined_engine=not release_ready,
+                            combined_inputs=combined_inputs,
                             draft_role_defense_strength=role_strength,
                             retain_review_worlds=True,
                             small_slate_exposure=small_slate_exposure_ui / 100,
@@ -405,6 +416,8 @@ else:
                     "player_universe_accuracy_independently_validated":False,
                     "draft_role_defense_strength":output_one.get("draft_role_defense_strength",0.),
                     "draft_role_first":output_one.get("draft_role_first",False),
+                    "combined_engine_intelligence":output_one.get("combined_engine_intelligence",{}),
+                    "paired_combined_projections":output_one.get("paired_combined_projections",[]),
                     "draft_personnel_report":output_one.get("draft_personnel_report",[]),
                     "draft_rush_efficiency_report":output_one.get("draft_rush_efficiency_report",[]),
                     "draft_individual_salary_floors":output_one.get("draft_individual_salary_floors",{}),
@@ -469,6 +482,8 @@ else:
             output_one = None
 
         if output_one:
+            if output_one.get("combined_engine_intelligence",{}).get("mode")=="COMBINED_WORKLOAD_EXPLOSIVE_DRAFT_V1":
+                st.caption("Combined research engine: learned workload + prior-play gain distributions. Same-slate baseline comparison included in manifest. Not certified.")
             if output_one.get("draft_manual_review_only",not release_ready):
                 st.warning(
                     "DRAFT LINEUPS — NOT BENTLEY-CERTIFIED. Treat these as "

@@ -1,0 +1,145 @@
+name: Player-specific receiver ceiling research
+on:
+  pull_request:
+    paths:
+      - 'ai2_nfl_receiver_volatility.py'
+      - 'dfs_stats_engine.py'
+      - 'scripts/backtest_nfl_player_dk_means.py'
+      - 'scripts/backtest_nfl_receiver_volatility.py'
+      - 'tests/test_receiver_volatility.py'
+      - '.github/workflows/receiver-ceiling.yml'
+      - 'ai2_nfl_explosive_plays.py'
+      - 'scripts/backtest_nfl_explosive_plays.py'
+      - 'tests/test_explosive_plays.py'
+      - 'tests/test_nfl_oneclick_smoke.py'
+      - 'scripts/backtest_nfl_combined_engine.py'
+      - 'tests/test_combined_nfl_engine.py'
+      - 'ai2_nfl_simulation_adapter.py'
+      - 'ai2_nfl_combined_draft.py'
+      - 'ai2_nfl_oneclick.py'
+      - 'unified_app.py'
+      - 'tests/test_combined_nfl_draft.py'
+      - 'scripts/validate_week15_combined_draft.py'
+      - 'tests/fixtures/2026_week15_*_dk_slate.csv'
+concurrency:
+  group: receiver-ceiling-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  paired:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        season: [2025, 2026]
+    env:
+      OMP_NUM_THREADS: 2
+      OPENBLAS_NUM_THREADS: 2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p test_receiver_volatility.py -v
+      - run: python -m unittest discover -s tests -p test_nfl_matchup_component_simulator.py -v
+      - run: python -m scripts.backtest_nfl_receiver_volatility --season ${{ matrix.season }} --output ceiling-results
+      - uses: actions/upload-artifact@v4
+        with:
+          name: receiver-ceiling-${{ matrix.season }}
+          path: ceiling-results/
+          if-no-files-found: error
+  explosive-and-td:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        season: [2025, 2026]
+    env:
+      OMP_NUM_THREADS: 2
+      OPENBLAS_NUM_THREADS: 2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p test_explosive_plays.py -v
+      - run: python -m unittest discover -s tests -p test_nfl_matchup_component_simulator.py -v
+      - run: python -m scripts.backtest_nfl_explosive_plays --season ${{ matrix.season }} --output explosive-results
+      - uses: actions/upload-artifact@v4
+        with:
+          name: explosive-research-${{ matrix.season }}
+          path: explosive-results/
+          if-no-files-found: error
+  weekend-builder-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      OMP_NUM_THREADS: 2
+      OPENBLAS_NUM_THREADS: 2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - name: Verify four-entry two-game and fifteen-entry main-slate build paths
+        run: |
+          PYTHONPATH=.:tests python -m unittest -v test_nfl_oneclick_smoke.OneClickSmokeTests.test_complete_four_lineup_small_slate test_nfl_oneclick_smoke.OneClickSmokeTests.test_complete_15_lineup_portfolio
+      - run: python -m unittest discover -s tests -p test_ai2_nfl_portfolio_integration.py -v
+      - run: python -m unittest discover -s tests -p test_combined_nfl_draft.py -v
+      - name: Combined draft through actual 15 and 4 lineup build paths
+        run: |
+          PYTHONPATH=.:tests python -m unittest -v test_nfl_oneclick_smoke.OneClickSmokeTests.test_combined_fifteen_lineup_draft test_nfl_oneclick_smoke.OneClickSmokeTests.test_combined_four_lineup_draft
+      - run: python -m compileall -q unified_app.py ai2_nfl_oneclick.py ai2_nfl_combined_draft.py
+  combined-engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        season: [2025, 2026]
+    env:
+      OMP_NUM_THREADS: 2
+      OPENBLAS_NUM_THREADS: 2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p test_combined_nfl_engine.py -v
+      - run: python -m unittest discover -s tests -p test_ai2_nfl_simulation_adapter.py -v
+      - run: python -m unittest discover -s tests -p test_workload_simulator_comparison.py -v
+      - run: python -m scripts.backtest_nfl_combined_engine --season ${{ matrix.season }} --output combined-results
+      - uses: actions/upload-artifact@v4
+        with:
+          name: combined-engine-${{ matrix.season }}
+          path: combined-results/
+          if-no-files-found: error
+  week15-real-slate-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        day: [sunday, saturday]
+    env:
+      OMP_NUM_THREADS: 2
+      OPENBLAS_NUM_THREADS: 2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - name: Real salary fixture review-only application validation
+        run: python -m scripts.validate_week15_combined_draft --day ${{ matrix.day }} --output week15-review
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: week15-${{ matrix.day }}-REVIEW-ONLY
+          path: week15-review/
+          if-no-files-found: warn

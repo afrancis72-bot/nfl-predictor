@@ -24,7 +24,7 @@ from ai2_nfl_role_defense_engine import role_channel_profiles, apply_role_defens
 from ai2_nfl_game_matchup import team_defense_game_profiles
 from ai2_nfl_pbp_drives import pregame_possession_profiles
 from ai2_nfl_redzone_usage import pregame_redzone_profiles
-from dfs_stats_engine import simulate_stat_driven_dfs
+from dfs_stats_engine import simulate_stat_driven_dfs, _team as engine_team
 from ai2_nfl_opportunity_audit import extract_player_stats
 from ai2_nfl_wr_role_audit import (pregame_receiver_ranks,receiver_row,team_other_row)
 from props_data import fetch_weekly, clean_weekly, make_rates, dk_classic_points
@@ -91,6 +91,20 @@ def actual_partial(row,position):
     return dk_classic_points(row,position)
 
 
+def workload_ledger(stat_draws, team):
+    """The schedule uses WAS; the simulator stores its ledger under WSH."""
+    return stat_draws.get(f'__LEARNED_WORKLOAD__|{engine_team(team)}',{})
+
+
+def select_workload_channels(factors, channels):
+    """Disable unselected channels exactly; do not refit or change other inputs."""
+    channels=tuple(channels)
+    if not channels or len(set(channels))!=len(channels) or not set(channels)<= {'carries','targets'}:
+        raise ValueError('Invalid learned workload channels')
+    return {key:{channel:float(values[channel]) for channel in channels if channel in values}
+            for key,values in factors.items() if any(channel in values for channel in channels)}
+
+
 def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
              role_share_concentration=None,market_weight=0.,receiving_td_weight=0.,
              defense_weight=0.,other_yard_strength=0.,component_strength=0.,
@@ -102,7 +116,12 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
              historical_spreads=False, draft_personnel=False, coverage_rows=None,
              receiver_diagnostics=False, wr_role_strength=0., wr_recent_blend=0.,
              role_defense_positions=None,historical_target_strength=0.,
-             historical_target_positions=('WR',),historical_carry_strength=0.):
+             historical_target_positions=('WR',),historical_carry_strength=0.,
+             learned_workload_models=None, learned_workload_audit=None,
+             learned_workload_channels=('carries','targets'),
+             learned_efficiency_models=None, learned_efficiency_audit=None,
+             receiver_volatility_enabled=False, volatility_audit=None, ceiling_audit_rows=None,
+             explosive_pbp=None, explosive_audit=None):
     if not 0<=wr_recent_blend<=1:
         raise ValueError('Invalid recent WR blend')
     h=clean_weekly(weekly)
@@ -111,6 +130,24 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
     for week in weeks:
         rates=(make_rates(weekly,season,week,prior_seasons=0,current_team_only=True)
                if rebuild else make_rates(weekly,season,week))
+        explosive_profiles=None
+        if explosive_pbp is not None:
+            from ai2_nfl_explosive_plays import profiles as explosive_profile_builder
+            explosive_profiles=explosive_profile_builder(explosive_pbp,h,season,week)
+        volatility_profiles=None
+        if receiver_volatility_enabled:
+            from ai2_nfl_receiver_volatility import profiles
+            volatility_profiles=profiles(h,season,week)
+        workload_factors=None
+        if learned_workload_models is not None:
+            from ai2_nfl_workload_training import before_week
+            from ai2_nfl_workload_features import forecast_factors
+            prior=before_week(h,season,week)
+            feature_rates=make_rates(prior,season,week,current_team_only=True)
+            workload_factors=forecast_factors(learned_workload_models,prior,feature_rates,season,week)
+            workload_factors=select_workload_channels(workload_factors,learned_workload_channels)
+            if not workload_factors:
+                raise ValueError(f'No learned workload factors for {season} W{week}')
         historical_targets=None
         if historical_target_strength:
             from ai2_nfl_historical_target_share import historical_target_shares
@@ -175,6 +212,10 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
             week_games=week_games.head(games_per_week)
         for _,match in week_games.iterrows():
             away,home=canonical_team(match["away_team"]),canonical_team(match["home_team"])
+            efficiency_factors=None
+            if learned_efficiency_models is not None:
+                from ai2_nfl_learned_game_efficiency import factors_for_game
+                efficiency_factors=factors_for_game(learned_efficiency_models,match)
             pool=pregame_game_pool(rates,away,home,season,week)
             if pool.empty:
                 failures.append(f"{season} W{week} {away}@{home}: no eligible prior-week QB")
@@ -254,10 +295,41 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                     historical_target_strength=historical_target_strength,
                     historical_target_season=season,historical_target_week=week,
                     historical_target_positions=historical_target_positions,
-                    historical_carry_profiles=historical_carries,historical_carry_strength=historical_carry_strength)
+                    historical_carry_profiles=historical_carries,historical_carry_strength=historical_carry_strength,
+                    **({'learned_workload_factors':workload_factors} if workload_factors is not None else {}),
+                    **({'learned_game_efficiency':efficiency_factors} if efficiency_factors is not None else {}),
+                    **(dict(receiver_volatility=volatility_profiles,volatility_target_season=season,
+                            volatility_target_week=week) if receiver_volatility_enabled else {}),
+                    **(dict(explosive_profiles=explosive_profiles,explosive_target_season=season,
+                            explosive_target_week=week) if explosive_pbp is not None else {}))
             except (KeyError,ValueError,TypeError,IndexError) as e:
                 failures.append(f"{season} W{week} {away}@{home}: {str(e)[:150]}")
                 continue
+            if explosive_audit is not None:
+                for team in (away,home):
+                    explosive_audit.extend(dict(season=season,week=week,game=f'{away}@{home}',team=team,**z)
+                        for z in stat_draws.get(f'__EXPLOSIVE_PLAYS__|{engine_team(team)}',[]))
+            if volatility_audit is not None:
+                for team in (away,home):
+                    ledger=stat_draws.get(f'__RECEIVER_VOLATILITY__|{engine_team(team)}')
+                    if ledger is None:
+                        raise ValueError(f'Missing receiver volatility ledger: {season} W{week} {team}')
+                    volatility_audit.append(dict(season=season,week=week,game=f'{away}@{home}',team=team,sigmas=ledger))
+            if learned_efficiency_audit is not None:
+                for team in (away,home):
+                    ledger=stat_draws.get(f'__LEARNED_GAME_EFFICIENCY__|{engine_team(team)}')
+                    if ledger is None or ledger!=efficiency_factors[team]:
+                        raise ValueError(f'Missing or mismatched efficiency ledger: {season} W{week} {team}')
+                    learned_efficiency_audit.append(dict(season=season,week=week,game=f'{away}@{home}',team=team,factors=ledger))
+            if learned_workload_audit is not None:
+                for team in (away,home):
+                    ledger=workload_ledger(stat_draws,team)
+                    nonneutral={channel:sum(abs(float(v)-1.)>1e-9
+                        for v in ledger.get(field,{}).values())
+                        for channel,field in [('targets','target_factors'),('carries','carry_factors')]}
+                    learned_workload_audit.append(dict(season=season,week=week,game=f'{away}@{home}',
+                        team=team,engine_team=engine_team(team),ledger_present=bool(ledger),nonneutral_channels=sum(nonneutral.values()),
+                        nonneutral_by_channel=nonneutral))
             observations=h[(h["season"].eq(season))&
                            (h["week"].eq(week))&
                            h["recent_team"].map(canonical_team).isin((away,home))].copy()
@@ -274,7 +346,7 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                         pool=pool,observations=observations,stat_draws=stat_draws,
                         history_ranked=role_groups.get(team,[])))
             if coverage_rows is not None:
-                predicted={( _norm_name(p['Name']),p['TeamAbbrev'],p['Position']) for _,p in players.iterrows() if p['Position']!='DST'}
+                predicted={( _norm_name(p['Name']),canonical_team(p['TeamAbbrev']),p['Position']) for _,p in players.iterrows() if p['Position']!='DST'}
                 coverage_rows.append(dict(week=week,game=f'{away}@{home}',projected=len(predicted),
                     actual_offense=len(lookup),matched=sum(len(lookup.get(k,[]))==1 for k in predicted),
                     market_available=tuple(sorted((away,home))) in market_totals,
@@ -295,7 +367,7 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
             for i,p in players.iterrows():
                 if p["Position"]=="DST":
                     continue
-                k=(_norm_name(p["Name"]),p["TeamAbbrev"],p["Position"])
+                k=(_norm_name(p["Name"]),canonical_team(p["TeamAbbrev"]),p["Position"])
                 observed=lookup.get(k,[])
                 if len(observed)!=1:
                     continue
@@ -318,11 +390,33 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                 if not np.isfinite(hist):
                     continue
                 scores=draws[:,i]
+                if ceiling_audit_rows is not None:
+                    ss=stat_draws.get(str(p['Name']),{})
+                    events={f'dk_{t}':(float(actual),scores,t) for t in (20,25,30)}
+                    if p['Position'] in ('RB','WR','TE'):
+                        y=float(pd.to_numeric(observed[0].get('receiving_yards'),errors='coerce'))
+                        if np.isfinite(y):
+                            events['receiving_100']=(y,ss['receiving_yards'],100)
+                    if p['Position'] in ('RB','WR','TE'):
+                        for event,fields,threshold in (
+                            ('multi_td',('receiving_tds','rushing_tds'),2),
+                            ('rushing_100',('rushing_yards',),100)):
+                            truth=[float(pd.to_numeric(observed[0].get(k),errors='coerce')) for k in fields]
+                            if np.isfinite(truth).all():
+                                events[event]=(sum(truth),sum(ss[k] for k in fields),threshold)
+                    elif p['Position']=='QB':
+                        y=float(pd.to_numeric(observed[0].get('passing_tds'),errors='coerce'))
+                        if np.isfinite(y):
+                            events['passing_3td']=(y,ss['passing_tds'],3)
+                    for event,(truth,worlds,threshold) in events.items():
+                        ceiling_audit_rows.append(dict(season=season,week=week,game=f'{away}@{home}',
+                            team=canonical_team(p['TeamAbbrev']),player=str(p['Name']),position=p['Position'],
+                            event=event,actual_event=int(truth>=threshold),probability=float(np.mean(worlds>=threshold))))
                 if wr_role_rows is not None and p["Position"]=="WR":
-                    key_role=(p["TeamAbbrev"],_norm_name(p["Name"]))
+                    key_role=(canonical_team(p["TeamAbbrev"]),_norm_name(p["Name"]))
                     rr=receiver_row(
-                        player=p["Name"],team=p["TeamAbbrev"],
-                        opponent=(home if p["TeamAbbrev"]==away else away),
+                        player=p["Name"],team=canonical_team(p["TeamAbbrev"]),
+                        opponent=(home if canonical_team(p["TeamAbbrev"])==away else away),
                         season=season,week=week,game=f"{away}@{home}",
                         observed=observed[0],prior=pre,
                         simulated_stats=stat_draws.get(str(p["Name"])),
@@ -333,7 +427,7 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                 if stat_audit_rows is not None:
                     player_name=str(p["Name"])
                     stat_audit_rows.extend(extract_player_stats(
-                        player=player_name,team=p["TeamAbbrev"],
+                        player=player_name,team=canonical_team(p["TeamAbbrev"]),
                         position=p["Position"],game=f"{away}@{home}",
                         season=season,week=week,observed=observed[0],
                         prior=pre,simulated_stats=stat_draws.get(player_name),
@@ -349,13 +443,13 @@ def evaluate(weekly,schedules,snaps,season,weeks,*,games_per_week=2,n_sims=320,
                                 receiver_detail["actual_"+field]=float(pd.to_numeric(observed[0].get(field),errors="coerce"))
                                 receiver_detail["prior_"+field]=float(pd.to_numeric(pre.get(field+"_pg"),errors="coerce"))
                         if p["Position"]=="WR":
-                            ri=role_ranks.get((p["TeamAbbrev"],_norm_name(p["Name"])),{})
+                            ri=role_ranks.get((canonical_team(p["TeamAbbrev"]),_norm_name(p["Name"])),{})
                             receiver_detail["wr_role"]=ri.get("role","UNRESOLVED")
                 results.append({
                     **receiver_detail,
                     "season":season,"week":week,"player":p["Name"],
-                    "team":p["TeamAbbrev"],"position":p["Position"],
-                    "game":f"{away}@{home}","opponent":(home if p["TeamAbbrev"]==away else away),
+                    "team":canonical_team(p["TeamAbbrev"]),"position":p["Position"],
+                    "game":f"{away}@{home}","opponent":(home if canonical_team(p["TeamAbbrev"])==away else away),
                     "actual_partial_dk":float(actual),
                     "history_mean_partial_dk":float(hist),
                     "simulated_mean_dk":float(np.mean(scores)),

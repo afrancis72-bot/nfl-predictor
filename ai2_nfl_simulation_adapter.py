@@ -29,7 +29,12 @@ def run_verified_stat_simulation(pool, rates, *, n_sims=10000, seed=20261022, ou
                                  football_availability_snapshots=None,
                                  football_availability_as_of_utc=None,
                                  draft_personnel=False, market_game_totals=None,
-                                 market_weight=0.):
+                                 market_weight=0., historical_target_profiles=None,
+                                 historical_target_strength=0., historical_carry_profiles=None,
+                                 historical_carry_strength=0., historical_target_season=None,
+                                 historical_target_week=None, historical_target_positions=('WR',),
+                                 learned_workload_factors=None, explosive_profiles=None,
+                                 explosive_target_season=None, explosive_target_week=None):
     """Run the existing game-level engine only on explicitly verified inputs.
 
     Returns the engine's (players, points matrix, stat draws) without marking
@@ -224,6 +229,41 @@ def run_verified_stat_simulation(pool, rates, *, n_sims=10000, seed=20261022, ou
         football_options["draft_personnel"]=True
     if market_weight:
         football_options.update(market_game_totals=market_game_totals,market_weight=market_weight)
+    # Research-only opt-in; neutral callers retain the existing engine behavior.
+    if learned_workload_factors is not None:
+        if not isinstance(learned_workload_factors,dict):
+            raise ValueError("Learned workload factors must be a mapping")
+        for key, channels in learned_workload_factors.items():
+            if not isinstance(key,tuple) or len(key)!=2 or not isinstance(channels,dict):
+                raise ValueError("Invalid learned workload player key")
+            if any(k not in ("targets","carries") or not np.isfinite(v) or not .4<=v<=2.5 for k,v in channels.items()):
+                raise ValueError("Invalid learned workload factor")
+        football_options["learned_workload_factors"]=learned_workload_factors
+    # Research-only explicit opt-in, with dated PBP validation. No one-click
+    # caller enables this, and the existing release gate remains unchanged.
+    if explosive_profiles is not None:
+        from ai2_nfl_explosive_plays import validate
+        validate(explosive_profiles,explosive_target_season,explosive_target_week)
+        football_options.update(explosive_profiles=explosive_profiles,
+            explosive_target_season=explosive_target_season,
+            explosive_target_week=explosive_target_week)
+    for strength in (historical_target_strength, historical_carry_strength):
+        if not np.isfinite(strength) or not 0 <= strength <= 1:
+            raise ValueError("Invalid historical workload strength")
+    if historical_target_strength or historical_carry_strength:
+        if historical_target_season is None or historical_target_week is None:
+            raise ValueError("Historical workload requires a dated forecast")
+        for strength, profiles in ((historical_target_strength, historical_target_profiles),
+                                   (historical_carry_strength, historical_carry_profiles)):
+            if strength and not isinstance(profiles, dict):
+                raise ValueError("Historical workload requires measured profiles")
+        football_options.update(historical_target_profiles=historical_target_profiles,
+            historical_target_strength=historical_target_strength,
+            historical_carry_profiles=historical_carry_profiles,
+            historical_carry_strength=historical_carry_strength,
+            historical_target_season=historical_target_season,
+            historical_target_week=historical_target_week,
+            historical_target_positions=historical_target_positions)
     players,scores,stat_draws=simulate_stat_driven_dfs(
                                     active, role_rates, n_sims=int(n_sims),
                                     seed=int(seed), out_players=out_players,

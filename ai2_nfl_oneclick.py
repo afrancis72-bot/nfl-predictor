@@ -51,12 +51,17 @@ def _slate_week(saved_salaries):
 def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
                              simulation_mode="existing", availability_context=None,
                              draft_manual_review=False, draft_role_defense_strength=0.0,
-                             retain_review_worlds=False, small_slate_exposure=None, exclude_questionable=False, min_projected_points=0.0):
+                             retain_review_worlds=False, small_slate_exposure=None, exclude_questionable=False, min_projected_points=0.0,
+                             draft_combined_engine=False, combined_inputs=None):
     """Build from the salary file; legacy projections argument is ignored."""
     from ai2_nfl_draft_matchup import review_strength, paired_projection_rows, draft_exposure_limit
     role_defense_strength=review_strength(draft_role_defense_strength,draft_manual_review)
     if not isinstance(draft_manual_review,bool):
         raise ValueError("Draft manual review flag must be boolean")
+    if not isinstance(draft_combined_engine,bool) or (draft_combined_engine and not draft_manual_review):
+        raise ValueError("Combined engine is restricted to manual-review drafts")
+    if combined_inputs is not None and not draft_combined_engine:
+        raise ValueError("Combined inputs require explicit research mode")
     if simulation_mode not in {"existing","availability_aware"}:
         raise ValueError("Unknown NFL simulator. Select existing or availability-aware.")
     if simulation_mode=="availability_aware" and not isinstance(availability_context,dict):
@@ -73,8 +78,20 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
         raise ValueError("Small-slate exposure must be 50–100%")
     exposure_limit = (small_slate_exposure if small_slate_exposure is not None else .5) if small_slate else draft_exposure_limit(count)
     season, week = _slate_week(salaries)
-    research = (collect_automatic_baselines(salaries, season, week, draft_redzone=True)
-                if draft_manual_review and role_defense_strength else collect_automatic_baselines(salaries, season, week))
+    combined_kwargs={}
+    if draft_combined_engine:
+        from ai2_nfl_combined_draft import load_combined_inputs,simulation_options
+        if combined_inputs is None:
+            combined_inputs=load_combined_inputs(season,week)
+        combined_kwargs=simulation_options(combined_inputs,season,week)
+        # Match the original baseline collector's two-season input scope.
+        # Both new intelligence features use the same frozen pregame source.
+        history=combined_inputs['history']
+        research=collect_automatic_baselines(salaries,season,week,
+            history=history[history.season.ge(season-1)])
+    else:
+        research = (collect_automatic_baselines(salaries, season, week, draft_redzone=True)
+                    if draft_manual_review and role_defense_strength else collect_automatic_baselines(salaries, season, week))
     missing_official_status=any(
         "Official NFL injury feed unavailable" in issue
         for issue in research["blockers"])
@@ -240,10 +257,23 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
     if draft_manual_review:
         sim_kwargs["draft_personnel"]=True
     redzone_profile=research.get("draft_redzone_profiles")
-    if redzone_profile and redzone_profile.get("players"):
+    if not draft_combined_engine and redzone_profile and redzone_profile.get("players"):
         sim_kwargs.update(redzone_profiles=redzone_profile,redzone_strength=.5,
                           redzone_target_season=season,redzone_target_week=week)
-    players, draws, stat_draws = run_verified_stat_simulation(pool,raw_rates,role_defense_strength=role_defense_strength,**sim_kwargs)
+    players, draws, stat_draws = run_verified_stat_simulation(pool,raw_rates,role_defense_strength=role_defense_strength,**sim_kwargs,**combined_kwargs)
+    combined_report={"mode":"EXISTING","review_only":bool(draft_manual_review)}
+    paired_combined_rows=[]
+    if draft_combined_engine:
+        from ai2_nfl_combined_draft import application_report
+        combined_report=application_report(players,stat_draws,combined_inputs)
+        # Same availability, personnel, defense, market and seed, minus
+        # both research enhancements. Real control, not a display adjustment.
+        bp,bd,bs=run_verified_stat_simulation(pool,raw_rates,role_defense_strength=role_defense_strength,**sim_kwargs)
+        require_reconciled_player_audit(bp,bd,summarize_simulated_players(bp,bd,bs))
+        paired_combined_rows=paired_projection_rows(players,draws,bp,bd,seed=seed,season=season,week=week)
+        combined_report["paired_player_count"]=len(paired_combined_rows)
+        combined_report["redzone_experiment_disabled"]=True
+    sim_kwargs.update(combined_kwargs)
     paired_matchup_rows=[]
     if role_defense_strength:
         neutral_players,neutral_draws,neutral_stats=run_verified_stat_simulation(pool,raw_rates,role_defense_strength=0.,**sim_kwargs)
@@ -395,7 +425,11 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
         except ValueError as exc:
             errors.append(str(exc))
     else:
-        raise ValueError("The model could not produce qualifying lineups: " + errors[-1])
+        raise ValueError("The model could not produce qualifying lineups: " + errors[-1]
+            + (f"; small-slate requested exposure={exposure_limit:.0%}; "
+               f"scored candidates={qb_selection_diagnostics.get('simulated_candidate_count','unknown')}; "
+               f"additional legal candidates retained={qb_selection_diagnostics.get('small_slate_additional_legal_candidates',0)}"
+               if small_slate else ""))
     mip_report["selected_candidates"]=sum(x["candidate"].get("candidate_origin")=="CLAUDE_MIP" for x in ranked)
     mip_report["selected_lineup_numbers"]=[i for i,x in enumerate(ranked,1) if x["candidate"].get("candidate_origin")=="CLAUDE_MIP"]
     # Explain every verified QB's journey from salary slate / eligible WR-TE
@@ -650,6 +684,8 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
         "qb_selection_diagnostics": qb_selection_diagnostics,
         "counterfactual_holdout": qb_selection_diagnostics.get("independent_scenario_audit",{}),
         "simulation_mode":simulation_mode,
+        "combined_engine_intelligence":combined_report,
+        "paired_combined_projections":paired_combined_rows,
         "draft_manual_review_only":bool(draft_manual_review),
         "official_injury_status_coverage_incomplete":bool(missing_official_status),
         "statistical_engine_version":str(stat_draws.get("__MODEL_VERSION__","UNKNOWN")),
