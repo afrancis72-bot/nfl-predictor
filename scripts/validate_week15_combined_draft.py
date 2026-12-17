@@ -54,10 +54,26 @@ def run(day,out):
         simulation_mode=mode,availability_context=context,
         draft_manual_review=True,draft_combined_engine=True,
         combined_inputs=bundle,draft_role_defense_strength=1.,
+        retain_review_worlds=(day=='sunday'),
         small_slate_exposure=.5 if day=='saturday' else None)
     report=result['combined_engine_intelligence']
     if report['mode']!=MODE or not result['draft_manual_review_only']:
         raise ValueError('Combined engine review-only identity missing')
+    # Preserve generic model worlds (not any user's manually chosen lineup)
+    # for exact fixed-roster re-scoring, including shared game correlations.
+    # This is a research artifact only; it never changes app data or approvals.
+    if day=='sunday':
+        import numpy as np
+        worlds=result['fixed_roster_review_worlds']
+        ids=np.asarray(worlds['ids'],dtype=str)
+        selection=np.asarray(worlds['selection'],dtype=float)
+        holdout=np.asarray(worlds['holdout'],dtype=float)
+        if (selection.shape!=(7000,len(ids)) or holdout.shape!=(3000,len(ids))
+                or len(set(ids))!=len(ids) or not np.isfinite(selection).all()
+                or not np.isfinite(holdout).all() or np.shares_memory(selection,holdout)):
+            raise ValueError('Invalid fixed-roster review worlds')
+        np.savez_compressed(out/'fixed_roster_review_worlds.npz',
+                            ids=ids,selection=selection,holdout=holdout)
     write(out/'engine_application.json',report)
     write(out/'paired_player_projections.json',result['paired_combined_projections'])
     write(out/'player_simulation_audit.json',result['player_simulation_audit'])
