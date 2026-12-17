@@ -50,12 +50,32 @@ def run(day,out):
     write(out/'availability_precheck.json',context.get('report',{}))
     bundle=load_combined_inputs(season,week)
     write(out/'combined_input_manifest.json',bundle['manifest'])
-    result=build_oneclick_portfolio(saved,count=count,seed=42,
-        simulation_mode=mode,availability_context=context,
-        draft_manual_review=True,draft_combined_engine=True,
-        combined_inputs=bundle,draft_role_defense_strength=1.,
-        retain_review_worlds=(day=='sunday'),
-        small_slate_exposure=.5 if day=='saturday' else None)
+    # User explicitly authorized small-slate exposure relaxation to obtain
+    # four Saturday drafts. 50% already failed twice on this exact fixture.
+    # Try 3/4 first, then 4/4 only if the entire portfolio is infeasible.
+    # Sunday remains unchanged. Never relax salary, roles, DST conflicts,
+    # roster legality, or the independent final portfolio checks.
+    attempts=[]
+    for limit in ((.75,1.) if day=='saturday' else (None,)):
+        try:
+            result=build_oneclick_portfolio(saved,count=count,seed=42,
+                simulation_mode=mode,availability_context=context,
+                draft_manual_review=True,draft_combined_engine=True,
+                combined_inputs=bundle,draft_role_defense_strength=1.,
+                retain_review_worlds=(day=='sunday'),
+                small_slate_exposure=limit)
+        except ValueError as exc:
+            attempts.append(dict(exposure_limit=limit,status='FAILED',reason=str(exc)))
+            write(out/'portfolio_attempts.json',attempts)
+            if not (day=='saturday' and limit==.75 and
+                    'solver_status=2' in str(exc)):
+                raise
+            continue
+        attempts.append(dict(exposure_limit=limit,status='COMPLETE'))
+        write(out/'portfolio_attempts.json',attempts)
+        break
+    else:
+        raise ValueError('No complete portfolio with authorized Saturday exposure limits')
     report=result['combined_engine_intelligence']
     if report['mode']!=MODE or not result['draft_manual_review_only']:
         raise ValueError('Combined engine review-only identity missing')
@@ -135,6 +155,10 @@ def run(day,out):
         completed_utc=datetime.now(timezone.utc).isoformat())
     write(out/'run_manifest.json',summary)
     print('WEEK15_REVIEW',json.dumps(summary,default=str,allow_nan=False),flush=True)
+    if day=='saturday':
+        print('SATURDAY_REVIEW_ROSTERS',json.dumps(reviewed,default=str,allow_nan=False),flush=True)
+        print('SATURDAY_REVIEW_PROJECTIONS',json.dumps(result['summary'],default=str,allow_nan=False),flush=True)
+        print('SATURDAY_EXPOSURE_ATTEMPTS',json.dumps(attempts,default=str),flush=True)
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
