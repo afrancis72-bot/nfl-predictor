@@ -1,7 +1,7 @@
 import unittest
 import numpy as np
 import pandas as pd
-from ai2_nfl_showdown import parse_showdown, select_showdown
+from ai2_nfl_showdown import parse_showdown, select_showdown, showdown_role_options, showdown_status_allowed
 from showdown_dk_export import export_showdown_ids
 
 class ShowdownTests(unittest.TestCase):
@@ -54,3 +54,70 @@ class ShowdownTests(unittest.TestCase):
         candidates=[(100.,0,(1,2,3,4,5),49000),(90.,1,(0,2,6,7,8),49000),(89.,3,(4,5,9,10,11),49000)]
         chosen=_exact_shortlist(candidates,12,2,1)
         self.assertEqual([q[1] for q in chosen],[1,3])
+
+    def test_questionable_qb_is_explicit_opt_in_only(self):
+        raw=self.fixture()
+        raw.loc[raw.Name.eq("P0"),"Status"]="Q"
+        raw.loc[raw.Name.eq("P1"),"Status"]="QUESTIONABLE"  # RB
+        raw.loc[raw.Name.eq("P6"),"Status"]="D"
+        s,_=parse_showdown(raw.to_csv(index=False).encode())
+        flex=s.loc[s["Roster Position"].eq("FLEX")]
+        regular=showdown_role_options(flex)
+        conditional=showdown_role_options(flex,allow_questionable_qb=True)
+        self.assertNotIn("P0",set(regular.Name))
+        self.assertIn("P0",set(conditional.Name))
+        self.assertNotIn("P1",set(conditional.Name))
+        self.assertNotIn("P6",set(conditional.Name))
+        self.assertTrue(showdown_status_allowed(" QUESTIONABLE ","QB",allow_questionable_qb=True))
+        for status in ("OUT","O","IR","INACTIVE","PUP","NFI","SUSPENDED","DOUBTFUL","D"):
+            self.assertFalse(showdown_status_allowed(status,"QB",allow_questionable_qb=True))
+
+    def test_conflicting_captain_and_flex_status_hard_block_wins(self):
+        raw=self.fixture()
+        raw.loc[raw.Name.eq("P0") & raw["Roster Position"].eq("CPT"),"Status"]="Q"
+        raw.loc[raw.Name.eq("P0") & raw["Roster Position"].eq("FLEX"),"Status"]="OUT"
+        s,_=parse_showdown(raw.to_csv(index=False).encode())
+        self.assertTrue(s.loc[s.Name.eq("P0"),"Status"].eq("OUT").all())
+        self.assertNotIn("P0",set(showdown_role_options(s,allow_questionable_qb=True).Name))
+
+    def test_build_propagates_questionable_starting_qb_condition(self):
+        import sys
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from ai2_nfl_showdown import build_showdown
+        raw=self.fixture()
+        raw.loc[raw.Name.eq("P0"),"Status"]="Q"
+        s,_=parse_showdown(raw.to_csv(index=False).encode())
+        flex=s.loc[s["Roster Position"].eq("FLEX")].copy()
+        baseline=flex.assign(current_status=flex.Status)
+        players=flex.loc[~flex.Position.eq("K")].copy()
+        players["dk_status"]=players.Status
+        players["observed_targets_pg"]=4
+        players["observed_carries_pg"]=4
+        stats={p.Name:{"targets":np.full(10000,4.),"carries":np.full(10000,4.)}
+               for p in players.itertuples()}
+        for team in ("CAR","TB"):
+            stats["__TEAM_SCORING__|"+team]={"simulated_field_goals":np.full(10000,2.),"simulated_offensive_tds":np.full(10000,2.)}
+        research={"players":baseline,"pregame_role_evidence":{"fixture":True}}
+        audit={"player_pool_coverage":[]}
+        modules={
+            "ai2_nfl_oneclick":SimpleNamespace(_slate_week=lambda *_:(2026,16)),
+            "ai2_nfl_auto_intelligence":SimpleNamespace(collect_automatic_baselines=lambda *a,**k:research),
+            "ai2_nfl_model_pool":SimpleNamespace(create_observed_model_pool=lambda *a,**k:(players,None,[],audit)),
+            "ai2_nfl_simulation_adapter":SimpleNamespace(run_verified_stat_simulation=lambda *a,**k:(players,np.ones((10000,len(players))),stats)),
+            "ai2_nfl_player_audit":SimpleNamespace(summarize_simulated_players=lambda *a:None,require_reconciled_player_audit=lambda *a:None),
+        }
+        salary=("fixture.csv",raw.to_csv(index=False).encode())
+        opts=dict(starters=["P0","P6"],kickers=["P4","P10"],count=1,exposure=1.0)
+        with patch.dict(sys.modules,modules):
+            with self.assertRaisesRegex(ValueError,"available QB"):
+                build_showdown(salary,**opts)
+            result=build_showdown(salary,**opts,allow_questionable_qb=True)
+            q=result["projections"].set_index("Name").loc["P0"]
+            self.assertTrue(q.Eligible)
+            self.assertIn("conditional on playing",q.Evidence)
+            self.assertEqual(result["conditional_qbs"],["P0"])
+            # Fresh official hard-block overrides permissive user option.
+            baseline.loc[baseline.Name.eq("P0"),"current_status"]="OUT"
+            with self.assertRaisesRegex(ValueError,"availability not cleared"):
+                build_showdown(salary,**opts,allow_questionable_qb=True)

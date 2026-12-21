@@ -11,8 +11,24 @@ from ai2_nfl_inputs import parse_csv_payload
 from ai2_nfl_matchups import canonical_team, MATCHUP
 from showdown_dk_export import export_showdown_ids
 
-BLOCKED={"OUT","O","IR","INACTIVE","SUSPENDED","PUP","NFI","D","DOUBTFUL","Q","QUESTIONABLE"}
+HARD_BLOCKED={"OUT","O","IR","INACTIVE","SUSPENDED","PUP","NFI","D","DOUBTFUL"}
+QUESTIONABLE={"Q","QUESTIONABLE"}
+BLOCKED=HARD_BLOCKED | QUESTIONABLE
 SLOTS=["CPT","FLEX1","FLEX2","FLEX3","FLEX4","FLEX5"]
+
+def showdown_status_allowed(status, position, *, allow_questionable_qb=False):
+    status=str(status).strip().upper()
+    if status in HARD_BLOCKED:
+        return False
+    if status in QUESTIONABLE:
+        return position=="QB" and bool(allow_questionable_qb)
+    return True
+
+def showdown_role_options(flex, *, allow_questionable_qb=False):
+    """Keep unavailable players out; an opted-in QB may be drafted conditional on starting."""
+    mask=[showdown_status_allowed(r.Status,r.Position,allow_questionable_qb=allow_questionable_qb)
+          for r in flex.itertuples(index=False)]
+    return flex.loc[mask]
 
 def parse_showdown(payload):
     rows=parse_csv_payload(payload)
@@ -50,12 +66,15 @@ def parse_showdown(payload):
         cpt=g.loc[g["Roster Position"].eq("CPT"),"Salary"].iloc[0]
         if cpt*2!=flex*3:
             raise ValueError(f"Unexpected captain salary for {name}")
-        bad=g.loc[g.Status.isin(BLOCKED),"Status"]
+        # A hard exclusion must win over a conflicting questionable tag.
+        bad=g.loc[g.Status.isin(HARD_BLOCKED),"Status"]
+        if bad.empty:
+            bad=g.loc[g.Status.isin(QUESTIONABLE),"Status"]
         if not bad.empty:
             s.loc[g.index,"Status"]=bad.iloc[0]
     return s,teams
 
-def build_showdown(salary, *, starters, kickers, seed=42, count=4, exposure=.75, floor=45000, excludes=()):
+def build_showdown(salary, *, starters, kickers, seed=42, count=4, exposure=.75, floor=45000, excludes=(), allow_questionable_qb=False):
     from ai2_nfl_oneclick import _slate_week
     from ai2_nfl_auto_intelligence import collect_automatic_baselines
     from ai2_nfl_model_pool import create_observed_model_pool
@@ -65,8 +84,9 @@ def build_showdown(salary, *, starters, kickers, seed=42, count=4, exposure=.75,
     flex=s.loc[s["Roster Position"].eq("FLEX")].copy()
     if len(set(starters))!=2 or len(set(kickers))!=2:
         raise ValueError("Confirm exactly one starting QB and kicker per team")
+    available=showdown_role_options(flex,allow_questionable_qb=allow_questionable_qb)
     for chosen,pos in [(starters,"QB"),(kickers,"K")]:
-        p=flex.loc[flex.Name.isin(chosen)&flex.Position.eq(pos)&~flex.Status.isin(BLOCKED)]
+        p=available.loc[available.Name.isin(chosen)&available.Position.eq(pos)]
         if len(p)!=2 or set(p.TeamAbbrev)!=set(teams):
             raise ValueError(f"Confirm one available {pos} per team")
     payload=(salary[0],flex.to_csv(index=False).encode())
@@ -77,7 +97,22 @@ def build_showdown(salary, *, starters, kickers, seed=42, count=4, exposure=.75,
     pool,rates,outs,audit=create_observed_model_pool(r,draft_role_first=True)
     # Never manufacture an unverified new starter or silently use the backup.
     if set(pool.loc[pool.Position.eq("QB"),"Name"])!=set(starters):
-        raise ValueError("Confirmed starters disagree with observed QB model; no draft generated")
+        missing=set(starters)-set(pool.loc[pool.Position.eq("QB"),"Name"])
+        reasons=[f"{row.get('Player')}: {row.get('Pool reason')}" for row in audit.get("player_pool_coverage",[]) if row.get("Player") in missing]
+        raise ValueError("Selected starters disagree with observed QB model; no draft generated"+
+                         (": "+"; ".join(reasons) if reasons else ""))
+    # The official injury feed can be newer than the salary CSV. Respect both
+    # sources and keep the original status visible instead of declaring Q active.
+    baseline=r["players"].set_index("ID")
+    conditional_qbs=[]
+    for _,p in flex.loc[flex.Name.isin(starters)].iterrows():
+        if p.ID not in baseline.index:
+            raise ValueError("Missing starting QB availability: "+p.Name)
+        statuses={str(p.Status).strip().upper(),str(baseline.loc[p.ID,"current_status"]).strip().upper()}
+        if any(not showdown_status_allowed(status,"QB",allow_questionable_qb=allow_questionable_qb) for status in statuses):
+            raise ValueError("Starting QB availability not cleared: "+p.Name)
+        if statuses & QUESTIONABLE:
+            conditional_qbs.append(p.Name)
     seen={(str(o["player"]).casefold(),str(o["team"])) for o in outs}
     for o in r.get("confirmed_off_slate_out",[]):
         key=(str(o["player"]).casefold(),str(o["team"]))
@@ -106,7 +141,10 @@ def build_showdown(salary, *, starters, kickers, seed=42, count=4, exposure=.75,
     for i,p in enumerate(players.to_dict("records")):
         name,pos=str(p["Name"]),str(p["Position"])
         why="Observed primary role / team defense"
-        valid=str(p.get("dk_status","")).upper() not in BLOCKED
+        valid=showdown_status_allowed(p.get("dk_status",""),pos,
+                                       allow_questionable_qb=allow_questionable_qb and name in starters)
+        if name in conditional_qbs:
+            why="Questionable expected starter; forecast conditional on playing"
         if pos in {"RB","WR","TE"}:
             t=stats[name]
             targets=float(np.mean(t["targets"][:7000]))
@@ -117,7 +155,6 @@ def build_showdown(salary, *, starters, kickers, seed=42, count=4, exposure=.75,
             valid=valid and observed>=1 and simulated>=minimum
             why=f"Observed {observed:.2f}; simulated {simulated:.2f} opportunities/game"
         eligible.append((name,p["TeamAbbrev"],pos,draws[:,i],valid,why))
-    baseline=r["players"].set_index("ID")
     for _,p in flex.loc[flex.Name.isin(kickers)].iterrows():
         if p.ID not in baseline.index or str(baseline.loc[p.ID,"current_status"]).upper() in BLOCKED:
             raise ValueError("Kicker availability not cleared: "+p.Name)
@@ -143,7 +180,8 @@ def build_showdown(salary, *, starters, kickers, seed=42, count=4, exposure=.75,
         raise ValueError(str(exc)+" Eligible pool ("+str(len(names))+"): "+", ".join(names)) from exc
     return {"lineups":lines,"ids":export_showdown_ids(lines,s),"projections":pd.DataFrame(projections),
             "pool_audit":pd.DataFrame(audit["player_pool_coverage"]),"season":season,"week":week,
-            "role_defense_strength":options.get("role_defense_strength",0.)}
+            "role_defense_strength":options.get("role_defense_strength",0.),
+            "conditional_qbs":conditional_qbs}
 
 def _full_pool_portfolio(fs,cs,team,proxy,count,max_use,floor):
     """Exact binary roster feasibility over ALL eligible players, not a top-N list.
