@@ -109,12 +109,15 @@ class ShowdownTests(unittest.TestCase):
         }
         salary=("fixture.csv",raw.to_csv(index=False).encode())
         opts=dict(starters=["P0","P6"],kickers=["P4","P10"],count=1,exposure=1.0)
-        with patch.dict(sys.modules,modules):
+        lineup=pd.DataFrame([dict(zip(["CPT","FLEX1","FLEX2","FLEX3","FLEX4","FLEX5"],
+                                      ["P0","P1","P2","P3","P4","P6"]))])
+        with patch.dict(sys.modules,modules), patch("ai2_nfl_showdown.select_showdown",return_value=lineup) as select:
             with self.assertRaisesRegex(ValueError,"available QB"):
                 build_showdown(salary,**opts)
             result=build_showdown(salary,**opts,allow_questionable_qb=True)
             q=result["projections"].set_index("Name").loc["P0"]
             self.assertTrue(q.Eligible)
+            self.assertIn("P0",select.call_args.args[1])
             self.assertIn("conditional on playing",q.Evidence)
             self.assertEqual(result["conditional_qbs"],["P0"])
             # Fresh official hard-block overrides permissive user option.
