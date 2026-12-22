@@ -160,6 +160,38 @@ separate downloadable named Excel, named CSV, and DraftKings roster-slot ID CSV.
 The roster-ID CSV is **not a verified contest-entry upload template**: match
 it against your DraftKings contest entry requirements before submitting.
 
+## Configurable NFL Classic portfolio (December 22, 2026)
+
+The Classic workspace now exposes portfolio-only sliders and two presets.
+For a three-game holiday slate, select **Small slate (1–3 games)** and set
+the requested count (e.g. 25). This sets a 60% exposure cap, seven shared
+players (two unique), $47,500 lineup minimum, 85% lineup mean floor, one
+direct QB receiving teammate and disables the repeated offensive pair/triple
+caps. Main slate defaults are 35%, four shared, $49,600, 88% and combination
+caps enabled. All selected controls can be overridden. The existing strict
+optimizer is still available by disabling Customize Classic portfolio
+restrictions; the special 40-entry multi-seed plan retains its existing rules.
+
+Refresh sources + build performs the same player simulation and current
+source checks as before. Rebuild portfolio using saved simulations reuses
+the exact session snapshot and candidate scores (unless candidate eligibility
+changes); it does not refresh injury or market data. A new slate/seed/role
+adjustment requires a fresh build. No submitted or approved lineup changes.
+
+The configurable solver maximizes count before modeled objective, verifies
+salary, roster legality, same-team RB restrictions, opposing offense vs DST,
+stack size, overlap, actual-portfolio player exposure and stricter uncertain
+RB caps. If the percentage rounds below one appearance, one is allowed.
+A partial result is labeled by actual/requested count. With a shortfall, it
+runs bounded solver probes on single changes and one combined adjustment;
+a complete verified alternative can be applied to sliders explicitly before
+rebuilding. These are finite-candidate/time-limited tests, not proofs of
+global infeasibility or globally minimum relaxation. Zero qualifying lineups
+cannot be exported. Ownership is not independently available; no ownership
+filter is offered. Custom portfolios have a uniform Review tier and require
+manual contest allocation. No projection coefficients, simulation engines,
+release gates, or existing approvals are changed.
+
 ## News and injury handling
 
 The same build retrieves the official NFL injury table, including practice

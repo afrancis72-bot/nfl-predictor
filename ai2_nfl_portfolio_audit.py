@@ -35,6 +35,9 @@ def portfolio_audit_csv(ranked, *, seed):
         dst = next((p for p in roster
                     if str(p.get("Position", "")).upper() == "DST"), {})
         pairs = opposing_pass_catcher_dst_pairs(roster)
+        settings = item.get("portfolio_settings") or {}
+        exposure = settings.get("max_exposure", DEFAULT_MAX_EXPOSURE)
+        max_shared = settings.get("max_shared", MAX_SHARED_PLAYERS)
         writer.writerow({
             "Lineup": i, "Seed": seed, "Contest": item.get("contest_tier", ""),
             "Salary": item["candidate"].get("salary", ""),
@@ -57,10 +60,10 @@ def portfolio_audit_csv(ranked, *, seed):
                 str(p.get("Name", p.get("ID", ""))) for p in roster
                 if uncertain_running_back_reason(p)),
             "Maximum RB role-risk appearances": ", ".join(
-                f"{p.get('Name',p.get('ID'))}: {maximum_player_appearances(p,count,DEFAULT_MAX_EXPOSURE)}/{count}"
+                f"{p.get('Name',p.get('ID'))}: {maximum_player_appearances(p,count,exposure)}/{count}"
                 for p in roster if uncertain_running_back_reason(p)),
-            "Overall maximum exposure": f"{DEFAULT_MAX_EXPOSURE:.0%}",
-            "Maximum shared players across two lineups": MAX_SHARED_PLAYERS,
+            "Overall maximum exposure": f"{exposure:.0%}",
+            "Maximum shared players across two lineups": max_shared,
             "Simulated QB/WR-TE upper-tail lift": round(
                 float(item.get("stack_lift",0.)),4),
             "Potential returning RB competition": "; ".join(

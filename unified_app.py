@@ -219,9 +219,50 @@ else:
                                    max_value=2147483647, value=42, step=1,
                                    key="nfl_one_seed")
         requested_count = st.number_input("Number of lineups", min_value=1, max_value=150, value=15, step=1, key="nfl_one_count_v2")
-        small_slate_exposure_ui = st.selectbox("Small-slate maximum exposure (1–2 games only)", [50, 60, 75, 100], index=0, format_func=lambda x: f"{x}%", key="nfl_small_exposure")
+        from ai2_nfl_configurable_portfolio import PortfolioSettings
+        from dataclasses import asdict as _portfolio_asdict
+        custom_controls = st.checkbox("Customize Classic portfolio restrictions",
+            value=True, key="nfl_customize_portfolio", disabled=requested_count==40,
+            help="The existing 40-entry multi-seed contest plan keeps its original rules.")
+        custom_controls = bool(custom_controls and requested_count!=40)
+        portfolio_settings = None
+        small_slate_exposure_ui = 50
         exclude_questionable_ui = st.checkbox("Exclude questionable players from lineups", value=False, key="nfl_exclude_questionable")
-        min_projected_points_ui = st.slider("Minimum projected DK points (offense only)", 0.0, 30.0, 0.0, 0.5, key="nfl_min_projected_points", help="Filters lineup candidates by simulated mean; does not change football simulations or DST eligibility.")
+        def _set_portfolio_controls(settings):
+            values = _portfolio_asdict(settings) if isinstance(settings,PortfolioSettings) else settings
+            for name,value in values.items():
+                if name in {"max_exposure","mean_floor"}:
+                    value = int(round(value*100))
+                st.session_state["nfl_portfolio_"+name] = value
+        def _apply_portfolio_preset():
+            name = st.session_state["nfl_portfolio_preset"]
+            _set_portfolio_controls(PortfolioSettings(max_exposure=.60,max_shared=7,
+                salary_floor=47500,mean_floor=.85,limit_combinations=False)
+                if name=="Small slate (1–3 games)" else PortfolioSettings())
+        if custom_controls:
+            st.selectbox("Portfolio preset",["Main slate","Small slate (1–3 games)"],
+                key="nfl_portfolio_preset", on_change=_apply_portfolio_preset)
+            with st.expander("Portfolio controls", expanded=True):
+                ca,cb=st.columns(2)
+                with ca:
+                    max_exposure_ui=st.slider("Maximum player exposure (%)",10,100,35,5,key="nfl_portfolio_max_exposure")
+                    overlap_ui=st.slider("Maximum shared players",4,8,4,1,key="nfl_portfolio_max_shared")
+                    salary_ui=st.slider("Minimum lineup salary ($)",47500,50000,49600,100,key="nfl_portfolio_salary_floor")
+                    mean_floor_ui=st.slider("Lineup mean floor (% of best candidate)",70,100,88,1,key="nfl_portfolio_mean_floor")
+                with cb:
+                    min_projected_points_ui=st.slider("Minimum projected DK points (offense only)",0.,30.,0.,.5,key="nfl_portfolio_min_player_points")
+                    stack_ui=st.selectbox("Minimum QB receiving teammates",[1,2],key="nfl_portfolio_min_receivers")
+                    combos_ui=st.checkbox("Limit repeated offensive pairs/triples",value=True,key="nfl_portfolio_limit_combinations")
+                    style_ui=st.selectbox("Build style",["Balanced","Mean","Ceiling"],key="nfl_portfolio_style")
+                portfolio_settings=PortfolioSettings(max_exposure=max_exposure_ui/100,
+                    max_shared=overlap_ui,salary_floor=salary_ui,mean_floor=mean_floor_ui/100,
+                    min_player_points=min_projected_points_ui,min_receivers=stack_ui,
+                    limit_combinations=combos_ui,style=style_ui)
+                st.caption(f"At {requested_count} entries: up to {max(1,int(requested_count*max_exposure_ui/100))} appearances per player; minimum {9-overlap_ui} different players per lineup pair. Stricter RB role-risk caps remain active. A single appearance is permitted when the cap rounds below one.")
+                st.caption("Ownership is not independently available in this engine, so no misleading ownership filters are shown. Custom builds use a uniform review tier; choose contest assignments manually.")
+        else:
+            small_slate_exposure_ui = st.selectbox("Small-slate maximum exposure (1–2 games only)", [50, 60, 75, 100], index=0, format_func=lambda x: f"{x}%", key="nfl_small_exposure")
+            min_projected_points_ui = st.slider("Minimum projected DK points (offense only)", 0.0, 30.0, 0.0, 0.5, key="nfl_min_projected_points", help="Filters lineup candidates by simulated mean; does not change simulations or DST eligibility.")
         # One button / one engine. Official game-day data are automatically
         # added only when independently verified for THIS slate.
         # With no additional evidence the original engine runs unchanged.
@@ -231,7 +272,7 @@ else:
             "The NFL engine automatically checks verified game-day availability "
             "when building. If no relevant additional status is found, the "
             "original lineup calculations are used. No mode selection needed.")
-        if requested_count==14:
+        if requested_count==14 and not custom_controls:
             st.caption("14 additional drafts: each player may appear in at most four generated entries, leaving one appearance for your existing manual entry within the 35% total cap. Compare the final 15 for duplicates and overlap.")
         role_strength=0.0
         if not release_ready:
@@ -245,9 +286,22 @@ else:
                        "Automatically simulates three different seeds and selects "
                        "independent offensive cores with a stricter premium risk filter. "
                        "A real current-week news and ownership feed is still unavailable.")
-        if st.button(
-            f"BUILD MY {requested_count} LINEUPS",
-            type="primary",key="nfl_one_build",use_container_width=True):
+        visible_salary_payload = (upload_one.getvalue() if upload_one is not None
+                                  else saved_one[1] if saved_one else None)
+        visible_salary_digest = (_ai2_sha256(visible_salary_payload).hexdigest()
+                                 if visible_salary_payload is not None else "")
+        saved_sim = st.session_state.get("ai2_nfl_custom_sim_snapshot") or {}
+        sim_key = saved_sim.get("key", ())
+        can_reuse = bool(custom_controls and saved_sim.get("inputs") is not None
+            and sim_key and sim_key[0]==visible_salary_digest and sim_key[1]==int(seed_one)
+            and sim_key[3]==bool(not release_ready) and sim_key[4]==float(role_strength))
+        fresh_build=st.button(f"REFRESH SOURCES + BUILD {requested_count} LINEUPS",
+            type="primary",key="nfl_one_build",use_container_width=True)
+        rebuild=st.button("Rebuild portfolio using saved simulations",key="nfl_one_rebuild",
+            disabled=not can_reuse, use_container_width=True)
+        if can_reuse:
+            st.caption("Rebuild reuses the existing simulation and injury snapshot. Use Refresh sources for new injuries, news or pricing.")
+        if fresh_build or rebuild:
             try:
                 # The user can build and review drafts without any forced
                 # acknowledgment. This does not change the nine release
@@ -262,30 +316,38 @@ else:
                 if not salaries_one:
                     raise ValueError("Upload your DraftKings salary CSV first.")
                 with st.spinner(f"Checking NFL injuries and generating {requested_count} review-ready entries..."):
-                    # Only one official game-day source pass for all seeds.
-                    # A missing game-day article means EXISTING scoring, not
-                    # a second mislabeled engine doing identical work.
-                    from ai2_nfl_oneclick import _slate_week
-                    from ai2_nfl_unified_availability import prepare_unified_nfl_availability
-                    year,slate_week=_slate_week(salaries_one)
-                    try:
-                        new_source_context=prepare_unified_nfl_availability(
-                            salaries_one,season=year,week=slate_week,
-                            data_dir=DATA_DIR)
-                    except (OSError,ValueError,TimeoutError) as source_exc:
-                        new_source_context={
-                            "snapshots_by_game":{},
-                            "report":{
-                                "game_snapshot_count":0,
-                                "source_coverage":[],
-                                "source_urls":[],
-                                "errors":["Automated additional status check unavailable: "
-                                          +str(source_exc)[:200]],
-                                "as_of_utc":datetime.now(timezone.utc).isoformat(),
-                            },
-                        }
-                    nfl_engine_mode,auto_reason=select_nfl_engine_from_sources(
-                        new_source_context)
+                    if rebuild:
+                        new_source_context = saved_sim["source_context"]
+                        nfl_engine_mode,auto_reason = saved_sim["engine_mode"],saved_sim["auto_reason"]
+                    else:
+                        # Only one official game-day source pass for all seeds.
+                        # A missing game-day article means EXISTING scoring, not
+                        # a second mislabeled engine doing identical work.
+                        from ai2_nfl_oneclick import _slate_week
+                        from ai2_nfl_unified_availability import prepare_unified_nfl_availability
+                        year,slate_week=_slate_week(salaries_one)
+                        try:
+                            new_source_context=prepare_unified_nfl_availability(
+                                salaries_one,season=year,week=slate_week,
+                                data_dir=DATA_DIR)
+                        except (OSError,ValueError,TimeoutError) as source_exc:
+                            new_source_context={
+                                "snapshots_by_game":{},
+                                "report":{
+                                    "game_snapshot_count":0,
+                                    "source_coverage":[],
+                                    "source_urls":[],
+                                    "errors":["Automated additional status check unavailable: "
+                                              +str(source_exc)[:200]],
+                                    "as_of_utc":datetime.now(timezone.utc).isoformat(),
+                                },
+                            }
+                        nfl_engine_mode,auto_reason=select_nfl_engine_from_sources(
+                            new_source_context)
+                        if custom_controls:
+                            saved_sim = {"source_context":new_source_context,
+                                "engine_mode":nfl_engine_mode,"auto_reason":auto_reason}
+                            st.session_state["ai2_nfl_custom_sim_snapshot"] = saved_sim
                     if int(requested_count) == 40:
                         from ai2_nfl_core_diversifier import diversify_40_from_stat_simulation
                         source_seeds = list(dict.fromkeys((int(seed_one),47,89)))
@@ -344,6 +406,8 @@ else:
                             draft_manual_review=not release_ready,
                             draft_role_defense_strength=role_strength,
                             retain_review_worlds=True,
+                            portfolio_settings=portfolio_settings,
+                            simulation_snapshot=saved_sim if custom_controls else None,
                             small_slate_exposure=small_slate_exposure_ui / 100,
                             exclude_questionable=exclude_questionable_ui,
                             min_projected_points=min_projected_points_ui)
@@ -369,12 +433,13 @@ else:
                 audit_name = (
                     f"team_ai2_nfl_simulation_audit_seed_{int(seed_one)}_"
                     f"{nfl_engine_mode}.csv")
-                audit_bytes = portfolio_audit_csv(output_one["ranked"], seed=int(seed_one))
+                audit_bytes = portfolio_audit_csv(output_one["ranked"], seed=int(seed_one)) if output_one["ranked"] else b""
                 st.session_state["ai2_nfl_audit_filename"] = audit_name
                 st.session_state["ai2_nfl_audit_bytes"] = audit_bytes
                 try:
-                    _ai2_save_file(DATA_DIR, "NFL", "Simulation audit",
-                                   audit_name, audit_bytes)
+                    if audit_bytes:
+                        _ai2_save_file(DATA_DIR, "NFL", "Simulation audit",
+                                       audit_name, audit_bytes)
                     st.session_state.pop("ai2_nfl_audit_storage_warning", None)
                 except (OSError, sqlite3.Error) as audit_exc:
                     st.session_state["ai2_nfl_audit_storage_warning"] = str(audit_exc)
@@ -393,7 +458,11 @@ else:
                     "statistical_engine_version":output_one.get(
                         "statistical_engine_version","UNKNOWN"),
                     "dk_slate_sha256":_ai2_sha256(salaries_one[1]).hexdigest(),
-                    "lineup_count":int(requested_count),
+                    "lineup_count":len(output_one["ranked"]),
+                    "requested_lineup_count":int(requested_count),
+                    "portfolio_settings":_portfolio_asdict(portfolio_settings) if portfolio_settings else None,
+                    "portfolio_diagnostics":output_one.get("configurable_portfolio"),
+                    "simulation_reused":bool(rebuild),
                     "seeds":output_one.get("core_diversification_seeds",
                                            [int(seed_one)]),
                     "existing_official_injury_feed":output_one.get(
@@ -442,6 +511,7 @@ else:
                 st.session_state["ai2_oneclick_seed"] = int(seed_one)
                 st.session_state["ai2_oneclick_role_strength"] = float(role_strength)
                 st.session_state["ai2_oneclick_count"] = int(requested_count)
+                st.session_state["ai2_oneclick_portfolio_settings"] = (_portfolio_asdict(portfolio_settings) if portfolio_settings else None, bool(exclude_questionable_ui), float(min_projected_points_ui), small_slate_exposure_ui)
                 st.session_state["ai2_oneclick_engine_mode"] = nfl_engine_mode
                 st.session_state["ai2_oneclick_digest"] = _ai2_sha256(salaries_one[1]).hexdigest()
                 # A new build starts a new review, never overwrites approvals.
@@ -463,11 +533,38 @@ else:
         if (not current_digest or
                 st.session_state.get("ai2_oneclick_seed") != int(seed_one) or
                 st.session_state.get("ai2_oneclick_count") != int(requested_count) or
+                st.session_state.get("ai2_oneclick_portfolio_settings") != (_portfolio_asdict(portfolio_settings) if portfolio_settings else None, bool(exclude_questionable_ui), float(min_projected_points_ui), small_slate_exposure_ui) or
                 st.session_state.get("ai2_oneclick_role_strength") != float(role_strength) or
                 st.session_state.get("ai2_oneclick_engine_mode") != nfl_engine_mode or
                 st.session_state.get("ai2_oneclick_digest") != current_digest):
             output_one = None
 
+        if output_one and output_one.get("configurable_portfolio") is not None:
+            report=output_one["configurable_portfolio"]
+            issued=report["generated"]
+            requested=report["requested"]
+            if issued==requested:
+                st.success(f"Complete portfolio: {issued} of {requested} lineups.")
+            else:
+                st.warning(f"Partial portfolio: {issued} of {requested} lineups. Your restrictions have NOT been relaxed.")
+            st.caption(f"{report['qualifying_candidates']} qualifying of {report['generated_candidates']} generated candidates · {report['status']}. Solver time limits are not proof of infeasibility.")
+            if report["candidate_rejections"]:
+                st.write("Candidate rejection counts (a lineup can fail more than one filter):",report["candidate_rejections"])
+            if report["tests"]:
+                st.dataframe(_ai2_pd.DataFrame([{"Test":t["adjustment"],"Validated lineups":t["generated"],
+                    "Qualifying candidates":t["qualifying_candidates"],"Solver status":t["status"]}
+                    for t in report["tests"]]),hide_index=True,use_container_width=True)
+            suggestion=report.get("suggestion")
+            if suggestion:
+                st.info("Verified full-portfolio adjustment within the generated pool: "+suggestion["adjustment"])
+                st.write("Proposed settings",suggestion["changes"])
+                st.button("Apply tested settings (then click Rebuild)",key="nfl_apply_tested_settings",
+                    on_click=_set_portfolio_controls,args=(suggestion["changes"],))
+            elif issued<requested:
+                st.info("No tested single or combined adjustment produced the full count in the allotted solver time. Try a smaller request or adjust the sliders. The candidate search is finite.")
+            if not issued:
+                st.warning("No qualifying lineups to download. Saved simulations are retained; adjust restrictions and rebuild.")
+                output_one=None
         if output_one:
             if output_one.get("draft_manual_review_only",not release_ready):
                 st.warning(
@@ -566,7 +663,7 @@ else:
                         except (ValueError,TypeError,KeyError,UnicodeError) as exc:
                             st.error(f"Fixed roster review could not be evaluated: {exc}")
             ranked = st.session_state.get("ai2_oneclick_review_ranked") or output_one["ranked"]
-            if len(ranked)==40:
+            if len(ranked)==40 and not custom_controls:
                 cover=output_one.get("core_diversification_diagnostics") or {}
                 st.info("40-core portfolio REVIEW: 4 premium, 16 balanced, 20 small. "
                         f"Candidate diversity: {cover.get('unique_candidate_count','n/a')} "
@@ -1177,7 +1274,7 @@ else:
                     if explanation:
                         st.write(explanation)
 
-            if len(ranked) == 20:
+            if len(ranked) == 20 and not custom_controls:
                 with st.expander("Review contest assignments · no roster changes"):
                     st.caption("Swap a $3 and a $0.50 lineup without changing any of the nine players. All five $3 entries remain subject to premium-risk and current-slate exclusion rules.")
                     premium_numbers = [i for i, row in enumerate(ranked, 1)
@@ -1219,7 +1316,7 @@ else:
                     except (ValueError, OSError, sqlite3.Error) as exc:
                         st.error(f"Could not save approval: {exc}")
 
-            if len(ranked)==40:
+            if len(ranked)==40 and not custom_controls:
                 if st.button(
                     ("SAVE MY MANUALLY REVIEWED 40-LINEUP DRAFT"
                      if not release_ready else "APPROVE AND SAVE THESE 40 LINEUPS"),

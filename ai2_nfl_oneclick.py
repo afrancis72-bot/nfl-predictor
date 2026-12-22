@@ -51,7 +51,8 @@ def _slate_week(saved_salaries):
 def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
                              simulation_mode="existing", availability_context=None,
                              draft_manual_review=False, draft_role_defense_strength=0.0,
-                             retain_review_worlds=False, small_slate_exposure=None, exclude_questionable=False, min_projected_points=0.0):
+                             retain_review_worlds=False, small_slate_exposure=None, exclude_questionable=False, min_projected_points=0.0,
+                             portfolio_settings=None, simulation_snapshot=None):
     """Build from the salary file; legacy projections argument is ignored."""
     from ai2_nfl_draft_matchup import review_strength, paired_projection_rows, draft_exposure_limit
     role_defense_strength=review_strength(draft_role_defense_strength,draft_manual_review)
@@ -72,242 +73,325 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
     if small_slate_exposure is not None and (not 0.5 <= small_slate_exposure <= 1.0):
         raise ValueError("Small-slate exposure must be 50–100%")
     exposure_limit = (small_slate_exposure if small_slate_exposure is not None else .5) if small_slate else draft_exposure_limit(count)
-    season, week = _slate_week(salaries)
-    research = (collect_automatic_baselines(salaries, season, week, draft_redzone=True)
-                if draft_manual_review and role_defense_strength else collect_automatic_baselines(salaries, season, week))
-    missing_official_status=any(
-        "Official NFL injury feed unavailable" in issue
-        for issue in research["blockers"])
-    if missing_official_status and not draft_manual_review:
-        raise ValueError(
-            "Official game-status data cannot be retrieved; please retry "
-            "when the source is available")
-    # In human-review DRAFT mode, draft-only projections may proceed using
-    # explicit DK salary status and historical role data. Missing official
-    # injuries stay UNKNOWN and require manual injury verification before use.
-    if not research.get("pregame_role_evidence"):
-        raise ValueError("Pregame consistency evidence unavailable; refusing to build from historical averages alone")
-    pool, raw_rates, outs, audit = (create_observed_model_pool(research,draft_role_first=True)
-        if draft_manual_review else create_observed_model_pool(research))
-    min_wr,min_rb=(0,0) if draft_manual_review else (4000,4500)
-    # A stale source week or an uncertain returning high-volume teammate must
-    # not let the optimization treat a reserve RB as the unquestioned starter.
-    # Review only documented pregame rates + currently surfaced designations.
-    returning_risks, returning_watch = returning_rb_competition(
-        research["players"], raw_rates, season=season, week=week)
-    # Confirmed officially OUT players can be absent from DK salaries.
-    # Ensure a specific player's historical targets are redistributed at most once.
-    already_out = {(str(z["player"]).casefold(),str(z["team"])) for z in outs}
-    for z in research.get("confirmed_off_slate_out", []):
-        k=(str(z["player"]).casefold(),str(z["team"]))
-        if k not in already_out:
-            outs.append({"player":z["player"],"team":z["team"]})
-            already_out.add(k)
-    # Research-only official game-day source claims are integrated into THIS
-    # same NFL simulator and portfolio builder. The existing scoring path is
-    # unchanged unless the user explicitly enables the availability mode.
-    football_extras=None
-    source_snapshots={}
-    availability_report={
-        "mode":"EXISTING_NFL_GAME_ENGINE",
-        "effective_scorer":"EXISTING_PLAYER_UNIVERSE",
-        "source_coverage":[],
-        "game_snapshot_count":0,
-        "verified_active_players":0,"verified_out_players":0,
-        "football_only_players_added":0,
-        "predictive_accuracy_validated":False,
-    }
-    if simulation_mode=="availability_aware":
-        from ai2_nfl_unified_availability import apply_status_sources_to_pool
-        source_snapshots=availability_context.get("snapshots_by_game",{})
-        pool,football_extras,official_status_out,availability_report=(
-            apply_status_sources_to_pool(
-                pool,raw_rates,context=availability_context,
-                season=season,week=week))
-        present={(str(x["player"]).casefold(),str(x["team"]).upper())
-                 for x in outs}
-        newly_identified_out=[]
-        for item in official_status_out:
-            key=(str(item["player"]).casefold(),str(item["team"]).upper())
-            if key not in present:
-                outs.append(item)
-                present.add(key)
-                newly_identified_out.append(item)
-        availability_report["newly_applied_verified_out"]=len(newly_identified_out)
-        availability_report["newly_applied_verified_out_names"]=[
-            str(x["player"])+" ("+str(x["team"])+")"
-            for x in newly_identified_out]
-        # A matchup with no eligible simulated DK players is not part of the
-        # scoring run; do not smuggle its unrelated article status into the
-        # multi-game evidence validator.
-        live_games=set(pool.loc[
-            pool["optimizer_eligible"].eq(True),"game"].astype(str))
-        source_snapshots={
-            game:snap for game,snap in source_snapshots.items()
-            if game in live_games
+    # A new refresh supplies a fresh empty session snapshot. A portfolio-only
+    # rebuild uses the same salary digest, seed, engine and role adjustment.
+    from hashlib import sha256
+    from copy import deepcopy
+    snapshot_key = (sha256(salaries[1]).hexdigest(), seed, simulation_mode,
+                    bool(draft_manual_review), role_defense_strength)
+    cached = (simulation_snapshot or {}).get("inputs")
+    if cached is not None and simulation_snapshot.get("key") != snapshot_key:
+        raise ValueError("Saved simulation inputs do not match this slate; refresh first")
+    if cached is None:
+        season, week = _slate_week(salaries)
+        research = (collect_automatic_baselines(salaries, season, week, draft_redzone=True)
+                    if draft_manual_review and role_defense_strength else collect_automatic_baselines(salaries, season, week))
+        missing_official_status=any(
+            "Official NFL injury feed unavailable" in issue
+            for issue in research["blockers"])
+        if missing_official_status and not draft_manual_review:
+            raise ValueError(
+                "Official game-status data cannot be retrieved; please retry "
+                "when the source is available")
+        # In human-review DRAFT mode, draft-only projections may proceed using
+        # explicit DK salary status and historical role data. Missing official
+        # injuries stay UNKNOWN and require manual injury verification before use.
+        if not research.get("pregame_role_evidence"):
+            raise ValueError("Pregame consistency evidence unavailable; refusing to build from historical averages alone")
+        pool, raw_rates, outs, audit = (create_observed_model_pool(research,draft_role_first=True)
+            if draft_manual_review else create_observed_model_pool(research))
+        min_wr,min_rb=(0,0) if draft_manual_review else (4000,4500)
+        # A stale source week or an uncertain returning high-volume teammate must
+        # not let the optimization treat a reserve RB as the unquestioned starter.
+        # Review only documented pregame rates + currently surfaced designations.
+        returning_risks, returning_watch = returning_rb_competition(
+            research["players"], raw_rates, season=season, week=week)
+        # Confirmed officially OUT players can be absent from DK salaries.
+        # Ensure a specific player's historical targets are redistributed at most once.
+        already_out = {(str(z["player"]).casefold(),str(z["team"])) for z in outs}
+        for z in research.get("confirmed_off_slate_out", []):
+            k=(str(z["player"]).casefold(),str(z["team"]))
+            if k not in already_out:
+                outs.append({"player":z["player"],"team":z["team"]})
+                already_out.add(k)
+        # Research-only official game-day source claims are integrated into THIS
+        # same NFL simulator and portfolio builder. The existing scoring path is
+        # unchanged unless the user explicitly enables the availability mode.
+        football_extras=None
+        source_snapshots={}
+        availability_report={
+            "mode":"EXISTING_NFL_GAME_ENGINE",
+            "effective_scorer":"EXISTING_PLAYER_UNIVERSE",
+            "source_coverage":[],
+            "game_snapshot_count":0,
+            "verified_active_players":0,"verified_out_players":0,
+            "football_only_players_added":0,
+            "predictive_accuracy_validated":False,
         }
-    # Player eligibility is evaluated for the current slate. Past human vetoes
-    # are audit feedback, not permanent or automatically carried-forward bans.
-    # Explicit current-slate exclusions would need to be confirmed separately.
-    audit["user_vetoed"] = []
-    # This is a CURRENT WEEK 8, $3-tier-only human veto. It must not
-    # exclude Gray from regular entries or carry forward to other weeks.
-    premium_exclusion_names = {(2026, 8): {"noah gray"}}.get((season, week), set())
-    premium_excluded_ids = frozenset(
-        str(p["ID"]) for p in pool.to_dict("records")
-        if str(p.get("Name", "")).strip().casefold() in premium_exclusion_names)
-    audit["premium_only_exclusions"] = sorted(premium_exclusion_names)
+        if simulation_mode=="availability_aware":
+            from ai2_nfl_unified_availability import apply_status_sources_to_pool
+            source_snapshots=availability_context.get("snapshots_by_game",{})
+            pool,football_extras,official_status_out,availability_report=(
+                apply_status_sources_to_pool(
+                    pool,raw_rates,context=availability_context,
+                    season=season,week=week))
+            present={(str(x["player"]).casefold(),str(x["team"]).upper())
+                     for x in outs}
+            newly_identified_out=[]
+            for item in official_status_out:
+                key=(str(item["player"]).casefold(),str(item["team"]).upper())
+                if key not in present:
+                    outs.append(item)
+                    present.add(key)
+                    newly_identified_out.append(item)
+            availability_report["newly_applied_verified_out"]=len(newly_identified_out)
+            availability_report["newly_applied_verified_out_names"]=[
+                str(x["player"])+" ("+str(x["team"])+")"
+                for x in newly_identified_out]
+            # A matchup with no eligible simulated DK players is not part of the
+            # scoring run; do not smuggle its unrelated article status into the
+            # multi-game evidence validator.
+            live_games=set(pool.loc[
+                pool["optimizer_eligible"].eq(True),"game"].astype(str))
+            source_snapshots={
+                game:snap for game,snap in source_snapshots.items()
+                if game in live_games
+            }
+        # Player eligibility is evaluated for the current slate. Past human vetoes
+        # are audit feedback, not permanent or automatically carried-forward bans.
+        # Explicit current-slate exclusions would need to be confirmed separately.
+        audit["user_vetoed"] = []
+        # This is a CURRENT WEEK 8, $3-tier-only human veto. It must not
+        # exclude Gray from regular entries or carry forward to other weeks.
+        premium_exclusion_names = {(2026, 8): {"noah gray"}}.get((season, week), set())
+        premium_excluded_ids = frozenset(
+            str(p["ID"]) for p in pool.to_dict("records")
+            if str(p.get("Name", "")).strip().casefold() in premium_exclusion_names)
+        audit["premium_only_exclusions"] = sorted(premium_exclusion_names)
 
-    # Opponent records are strictly PRE-kickoff, source checked and capped.
-    # This first-stage adjustment changes observed yard efficiency only;
-    # targets, carries, touchdown opportunities and coverage assignments remain
-    # independently modeled. Do not claim this heuristic is calibrated yet.
-    allowance_data = research.get("opponent_allowances")
-    if allowance_data is None:
-        allowance_data = pd.DataFrame(columns=[
-            "defense", "position", "multiplier", "player_game_observations", "source"])
-    if not isinstance(allowance_data, pd.DataFrame):
-        raise ValueError("Opponent allowance source must be a DataFrame")
-    defense_profiles = (build_defense_profiles(allowance_data, season, week)
-                        if not allowance_data.empty else {})
-    # Independent 2026 W4-W8 holdout (117 player-games) showed neutral scoring
-    # MAE 6.904 vs 6.911 at strength .25. Keep matchup evidence visible, but
-    # reject production activation until a revised signal beats the baseline.
-    defense_weight = 0.0
-    # Manual-review drafts must not silently enable the EXPERIMENTAL
-    # role-defense strength just because draft generation is available.
-    # We can display measured matchup evidence independently while the
-    # unvalidated scoring coefficient stays neutral (0). Research-specific
-    # validation can explicitly use the experimental adapter elsewhere.
-    # Explicit draft-only strength; neutral remains the certified/default API path.
-    if role_defense_strength and (not isinstance(research.get('opponent_role_stat_profiles'),pd.DataFrame) or research['opponent_role_stat_profiles'].empty):
-        raise ValueError('Role-adjusted draft requested but dated role/stat evidence is missing. Select neutral benchmark or refresh sources.')
+        # Opponent records are strictly PRE-kickoff, source checked and capped.
+        # This first-stage adjustment changes observed yard efficiency only;
+        # targets, carries, touchdown opportunities and coverage assignments remain
+        # independently modeled. Do not claim this heuristic is calibrated yet.
+        allowance_data = research.get("opponent_allowances")
+        if allowance_data is None:
+            allowance_data = pd.DataFrame(columns=[
+                "defense", "position", "multiplier", "player_game_observations", "source"])
+        if not isinstance(allowance_data, pd.DataFrame):
+            raise ValueError("Opponent allowance source must be a DataFrame")
+        defense_profiles = (build_defense_profiles(allowance_data, season, week)
+                            if not allowance_data.empty else {})
+        # Independent 2026 W4-W8 holdout (117 player-games) showed neutral scoring
+        # MAE 6.904 vs 6.911 at strength .25. Keep matchup evidence visible, but
+        # reject production activation until a revised signal beats the baseline.
+        defense_weight = 0.0
+        # Manual-review drafts must not silently enable the EXPERIMENTAL
+        # role-defense strength just because draft generation is available.
+        # We can display measured matchup evidence independently while the
+        # unvalidated scoring coefficient stays neutral (0). Research-specific
+        # validation can explicitly use the experimental adapter elsewhere.
+        # Explicit draft-only strength; neutral remains the certified/default API path.
+        if role_defense_strength and (not isinstance(research.get('opponent_role_stat_profiles'),pd.DataFrame) or research['opponent_role_stat_profiles'].empty):
+            raise ValueError('Role-adjusted draft requested but dated role/stat evidence is missing. Select neutral benchmark or refresh sources.')
 
-    # The game-level simulator already redistributes OUT-player touches and
-    # targets. Use unmodified rates with outs to avoid double counting.
-    availability_options=(
-        dict(
-            football_only_players=football_extras,
-            football_universe_target_season=season,
-            football_universe_target_week=week,
-            football_availability_snapshots=source_snapshots,
-            football_availability_as_of_utc=availability_report.get("as_of_utc"),
-        ) if simulation_mode=="availability_aware" else {})
-    sim_kwargs=dict(n_sims=10000, seed=seed, out_players=outs,
-        team_environment=research.get("team_environment"),
-        snap_profiles=research.get("snap_profiles"),
-        injury_presence=research.get("injury_presence", {}),
-        defense_profiles=defense_profiles, defense_weight=defense_weight,
-        role_defense_profiles=research.get("opponent_role_stat_profiles"),
-        role_defense_assignments=research.get("opponent_role_slate"),
-        role_defense_target_season=season,
-        role_defense_target_week=week,
-        **availability_options)
-    # Use a frozen pregame market snapshot only for upcoming slate games.
-    # Missing or stale market inputs are visible, never substituted with invented lines.
-    from datetime import datetime, timezone
-    from ai2_nfl_game_market import fetch_schedule_lines, pregame_team_market
-    from zoneinfo import ZoneInfo
-    market_lines={}
-    market_issue=None
-    slate_games={tuple(sorted(str(game).split("@"))) for game in pool["game"].astype(str)}
-    now=datetime.now(timezone.utc)
-    slate_dates=[]
-    for row in parse_csv_payload(salaries[1]):
-        match=re.search(r"(\d{1,2})/(\d{1,2})/(\d{4}|\d{2})",str(row.get("Game Info","")))
-        if match:
-            m,d,y=map(int,match.groups())
-            slate_dates.append(date(y+2000 if y<100 else y,m,d))
-    if slate_dates and max(slate_dates)>=now.astimezone(ZoneInfo("America/New_York")).date():
+        # The game-level simulator already redistributes OUT-player touches and
+        # targets. Use unmodified rates with outs to avoid double counting.
+        availability_options=(
+            dict(
+                football_only_players=football_extras,
+                football_universe_target_season=season,
+                football_universe_target_week=week,
+                football_availability_snapshots=source_snapshots,
+                football_availability_as_of_utc=availability_report.get("as_of_utc"),
+            ) if simulation_mode=="availability_aware" else {})
+        sim_kwargs=dict(n_sims=10000, seed=seed, out_players=outs,
+            team_environment=research.get("team_environment"),
+            snap_profiles=research.get("snap_profiles"),
+            injury_presence=research.get("injury_presence", {}),
+            defense_profiles=defense_profiles, defense_weight=defense_weight,
+            role_defense_profiles=research.get("opponent_role_stat_profiles"),
+            role_defense_assignments=research.get("opponent_role_slate"),
+            role_defense_target_season=season,
+            role_defense_target_week=week,
+            **availability_options)
+        # Use a frozen pregame market snapshot only for upcoming slate games.
+        # Missing or stale market inputs are visible, never substituted with invented lines.
+        from datetime import datetime, timezone
+        from ai2_nfl_game_market import fetch_schedule_lines, pregame_team_market
+        from zoneinfo import ZoneInfo
+        market_lines={}
+        market_issue=None
+        slate_games={tuple(sorted(str(game).split("@"))) for game in pool["game"].astype(str)}
+        now=datetime.now(timezone.utc)
+        slate_dates=[]
+        for row in parse_csv_payload(salaries[1]):
+            match=re.search(r"(\d{1,2})/(\d{1,2})/(\d{4}|\d{2})",str(row.get("Game Info","")))
+            if match:
+                m,d,y=map(int,match.groups())
+                slate_dates.append(date(y+2000 if y<100 else y,m,d))
+        if slate_dates and max(slate_dates)>=now.astimezone(ZoneInfo("America/New_York")).date():
+            try:
+                schedule=fetch_schedule_lines()
+                market_lines={k:v for k,v in pregame_team_market(schedule,season,week,as_of=datetime.now(timezone.utc)).items() if k in slate_games}
+            except Exception as exc:
+                market_issue=f"Market snapshot unavailable: {type(exc).__name__}: {exc}"
+        else:
+            market_issue="Historical slate: no contemporaneous market snapshot supplied"
+        if not market_lines and not market_issue:
+            market_issue="No complete pregame total/spread records returned"
+        market_weight=.75 if market_lines else 0.
+        market_report={"weight":market_weight,"games_with_market":len(market_lines),
+                       "simulated_games":len(slate_games),"source_issue":market_issue,
+                       "missing_games":["@".join(k) for k in sorted(slate_games-set(market_lines))],
+                       "records":list(market_lines.values()),
+                       "calibrated":False,
+                       "note":"Provisional 75% team scoring blend; unavailable games use historical scoring. Market retrieval time is not quote time."}
+        if market_lines:
+            sim_kwargs.update(market_game_totals=market_lines,market_weight=market_weight)
+        if draft_manual_review:
+            sim_kwargs["draft_personnel"]=True
+        redzone_profile=research.get("draft_redzone_profiles")
+        if redzone_profile and redzone_profile.get("players"):
+            sim_kwargs.update(redzone_profiles=redzone_profile,redzone_strength=.5,
+                              redzone_target_season=season,redzone_target_week=week)
+        players, draws, stat_draws = run_verified_stat_simulation(pool,raw_rates,role_defense_strength=role_defense_strength,**sim_kwargs)
+        paired_matchup_rows=[]
+        if role_defense_strength:
+            neutral_players,neutral_draws,neutral_stats=run_verified_stat_simulation(pool,raw_rates,role_defense_strength=0.,**sim_kwargs)
+            require_reconciled_player_audit(neutral_players,neutral_draws,summarize_simulated_players(neutral_players,neutral_draws,neutral_stats))
+            paired_matchup_rows=paired_projection_rows(players,draws,neutral_players,neutral_draws,seed=seed,season=season,week=week)
+        paired_market_rows=[]
+        if market_lines:
+            historical_kwargs={k:v for k,v in sim_kwargs.items() if k not in {"market_game_totals","market_weight"}}
+            historical_players,historical_draws,historical_stats=run_verified_stat_simulation(
+                pool,raw_rates,role_defense_strength=role_defense_strength,**historical_kwargs)
+            require_reconciled_player_audit(historical_players,historical_draws,
+                summarize_simulated_players(historical_players,historical_draws,historical_stats))
+            paired_market_rows=paired_projection_rows(players,draws,historical_players,historical_draws,seed=seed,season=season,week=week)
+        # Archive every forecast, even with role adjustments disabled.
+        if not paired_matchup_rows:
+            paired_matchup_rows=paired_projection_rows(players,draws,players,draws,seed=seed,season=season,week=week)
+        if simulation_mode=="availability_aware":
+            simulation_ledger=stat_draws.get("__FOOTBALL_PLAYER_UNIVERSE__") or {}
+            actual_added=int(simulation_ledger.get("historical_football_only_players",0))
+            if actual_added!=int(availability_report["football_only_players_added"]):
+                raise ValueError("Football-only teammate source audit does not match simulated world")
+            availability_report["simulation_internal_teammates"]=actual_added
+            availability_report["simulation_model_label"]=(
+                "EXPERIMENTAL_SOURCE_GATED_FULL_FOOTBALL_UNIVERSE"
+                if actual_added else
+                "EXISTING_SCORING_WITH_CONFIRMED_OUT_FILTER_IF_ANY")
+            availability_report["last_build_seed"]=seed
+            availability_report["source_data_reverified_by_app"]=bool(
+                availability_report.get("game_snapshot_count",0))
+            availability_report["statistical_improvement_proven"]=False
+        if draws.shape != (10000, len(players)) or not np.isfinite(draws).all():
+            raise ValueError("Incomplete NFL simulation; refusing to export lineups")
+        # Required scoring safety check, not an optional diagnostic. A high-mean
+        # player must never reach the optimizer with missing DK components.
         try:
-            schedule=fetch_schedule_lines()
-            market_lines={k:v for k,v in pregame_team_market(schedule,season,week,as_of=datetime.now(timezone.utc)).items() if k in slate_games}
-        except Exception as exc:
-            market_issue=f"Market snapshot unavailable: {type(exc).__name__}: {exc}"
+            simulation_component_audit = summarize_simulated_players(players, draws, stat_draws)
+            require_reconciled_player_audit(players, draws, simulation_component_audit)
+        except (ValueError, KeyError, TypeError, IndexError) as exc:
+            raise ValueError(
+                "NFL fantasy scoring components could not be verified for every "
+                "eligible player; no lineup export was generated. " + str(exc)
+            ) from exc
+        simulation_component_audit_error = None
+        # Strictly disjoint, seed-deterministic football worlds: the first 70%
+        # select players and lineups; the last 30% NEVER enter optimization.
+        # This tests simulation overfitting but is not independent historical truth.
+        selection_draws=draws[:7000]
+        evaluation_draws=draws[7000:]
+        # Stat-first decision layer runs BEFORE candidate generation. Bookmaker
+        # lines are NOT invented: absent verified lines, only our own predicted
+        # statistics, uncertainty and expected DraftKings outcomes are reported.
+        player_prop_forecasts = player_prop_decisions(
+            players, stat_draws, selection_draws,
+            pregame_role=research["pregame_role_evidence"])
+        high_mean_flags = projection_review_flags(simulation_component_audit, pool)
+        observed_role_flags = compare_simulated_role_to_history(
+            simulation_component_audit, raw_rates,
+            research.get("injury_context_report") or [])
+        means = dict(zip(players["ID"].astype(str), selection_draws.mean(axis=0).tolist()))
+        role_trends = research.get("role_trends") or []
+        recent_role_lookup = {
+            (str(r.get("Player","")).casefold(), str(r.get("Team","")).upper()): r
+            for r in role_trends if r.get("Position") == "RB"
+        }
+        if simulation_snapshot is not None:
+            simulation_snapshot['key'] = snapshot_key
+            simulation_snapshot['inputs'] = {
+                "season": season,
+                "week": week,
+                "research": research,
+                "missing_official_status": missing_official_status,
+                "pool": pool,
+                "raw_rates": raw_rates,
+                "audit": audit,
+                "min_wr": min_wr,
+                "min_rb": min_rb,
+                "returning_risks": returning_risks,
+                "returning_watch": returning_watch,
+                "availability_report": availability_report,
+                "premium_excluded_ids": premium_excluded_ids,
+                "allowance_data": allowance_data,
+                "defense_profiles": defense_profiles,
+                "defense_weight": defense_weight,
+                "sim_kwargs": sim_kwargs,
+                "redzone_profile": redzone_profile,
+                "market_report": market_report,
+                "players": players,
+                "stat_draws": stat_draws,
+                "paired_matchup_rows": paired_matchup_rows,
+                "paired_market_rows": paired_market_rows,
+                "simulation_component_audit": simulation_component_audit,
+                "simulation_component_audit_error": simulation_component_audit_error,
+                "selection_draws": selection_draws,
+                "evaluation_draws": evaluation_draws,
+                "player_prop_forecasts": player_prop_forecasts,
+                "high_mean_flags": high_mean_flags,
+                "observed_role_flags": observed_role_flags,
+                "means": means,
+                "role_trends": role_trends,
+                "recent_role_lookup": recent_role_lookup,
+            }
+            simulation_snapshot['inputs']['audit'] = deepcopy(audit)
     else:
-        market_issue="Historical slate: no contemporaneous market snapshot supplied"
-    if not market_lines and not market_issue:
-        market_issue="No complete pregame total/spread records returned"
-    market_weight=.75 if market_lines else 0.
-    market_report={"weight":market_weight,"games_with_market":len(market_lines),
-                   "simulated_games":len(slate_games),"source_issue":market_issue,
-                   "missing_games":["@".join(k) for k in sorted(slate_games-set(market_lines))],
-                   "records":list(market_lines.values()),
-                   "calibrated":False,
-                   "note":"Provisional 75% team scoring blend; unavailable games use historical scoring. Market retrieval time is not quote time."}
-    if market_lines:
-        sim_kwargs.update(market_game_totals=market_lines,market_weight=market_weight)
-    if draft_manual_review:
-        sim_kwargs["draft_personnel"]=True
-    redzone_profile=research.get("draft_redzone_profiles")
-    if redzone_profile and redzone_profile.get("players"):
-        sim_kwargs.update(redzone_profiles=redzone_profile,redzone_strength=.5,
-                          redzone_target_season=season,redzone_target_week=week)
-    players, draws, stat_draws = run_verified_stat_simulation(pool,raw_rates,role_defense_strength=role_defense_strength,**sim_kwargs)
-    paired_matchup_rows=[]
-    if role_defense_strength:
-        neutral_players,neutral_draws,neutral_stats=run_verified_stat_simulation(pool,raw_rates,role_defense_strength=0.,**sim_kwargs)
-        require_reconciled_player_audit(neutral_players,neutral_draws,summarize_simulated_players(neutral_players,neutral_draws,neutral_stats))
-        paired_matchup_rows=paired_projection_rows(players,draws,neutral_players,neutral_draws,seed=seed,season=season,week=week)
-    paired_market_rows=[]
-    if market_lines:
-        historical_kwargs={k:v for k,v in sim_kwargs.items() if k not in {"market_game_totals","market_weight"}}
-        historical_players,historical_draws,historical_stats=run_verified_stat_simulation(
-            pool,raw_rates,role_defense_strength=role_defense_strength,**historical_kwargs)
-        require_reconciled_player_audit(historical_players,historical_draws,
-            summarize_simulated_players(historical_players,historical_draws,historical_stats))
-        paired_market_rows=paired_projection_rows(players,draws,historical_players,historical_draws,seed=seed,season=season,week=week)
-    # Archive every forecast, even with role adjustments disabled.
-    if not paired_matchup_rows:
-        paired_matchup_rows=paired_projection_rows(players,draws,players,draws,seed=seed,season=season,week=week)
-    if simulation_mode=="availability_aware":
-        simulation_ledger=stat_draws.get("__FOOTBALL_PLAYER_UNIVERSE__") or {}
-        actual_added=int(simulation_ledger.get("historical_football_only_players",0))
-        if actual_added!=int(availability_report["football_only_players_added"]):
-            raise ValueError("Football-only teammate source audit does not match simulated world")
-        availability_report["simulation_internal_teammates"]=actual_added
-        availability_report["simulation_model_label"]=(
-            "EXPERIMENTAL_SOURCE_GATED_FULL_FOOTBALL_UNIVERSE"
-            if actual_added else
-            "EXISTING_SCORING_WITH_CONFIRMED_OUT_FILTER_IF_ANY")
-        availability_report["last_build_seed"]=seed
-        availability_report["source_data_reverified_by_app"]=bool(
-            availability_report.get("game_snapshot_count",0))
-        availability_report["statistical_improvement_proven"]=False
-    if draws.shape != (10000, len(players)) or not np.isfinite(draws).all():
-        raise ValueError("Incomplete NFL simulation; refusing to export lineups")
-    # Required scoring safety check, not an optional diagnostic. A high-mean
-    # player must never reach the optimizer with missing DK components.
-    try:
-        simulation_component_audit = summarize_simulated_players(players, draws, stat_draws)
-        require_reconciled_player_audit(players, draws, simulation_component_audit)
-    except (ValueError, KeyError, TypeError, IndexError) as exc:
-        raise ValueError(
-            "NFL fantasy scoring components could not be verified for every "
-            "eligible player; no lineup export was generated. " + str(exc)
-        ) from exc
-    simulation_component_audit_error = None
-    # Strictly disjoint, seed-deterministic football worlds: the first 70%
-    # select players and lineups; the last 30% NEVER enter optimization.
-    # This tests simulation overfitting but is not independent historical truth.
-    selection_draws=draws[:7000]
-    evaluation_draws=draws[7000:]
-    # Stat-first decision layer runs BEFORE candidate generation. Bookmaker
-    # lines are NOT invented: absent verified lines, only our own predicted
-    # statistics, uncertainty and expected DraftKings outcomes are reported.
-    player_prop_forecasts = player_prop_decisions(
-        players, stat_draws, selection_draws,
-        pregame_role=research["pregame_role_evidence"])
-    high_mean_flags = projection_review_flags(simulation_component_audit, pool)
-    observed_role_flags = compare_simulated_role_to_history(
-        simulation_component_audit, raw_rates,
-        research.get("injury_context_report") or [])
-    means = dict(zip(players["ID"].astype(str), selection_draws.mean(axis=0).tolist()))
-    role_trends = research.get("role_trends") or []
-    recent_role_lookup = {
-        (str(r.get("Player","")).casefold(), str(r.get("Team","")).upper()): r
-        for r in role_trends if r.get("Position") == "RB"
-    }
+        season = cached["season"]
+        week = cached["week"]
+        research = cached["research"]
+        missing_official_status = cached["missing_official_status"]
+        pool = cached["pool"]
+        raw_rates = cached["raw_rates"]
+        audit = cached["audit"]
+        min_wr = cached["min_wr"]
+        min_rb = cached["min_rb"]
+        returning_risks = cached["returning_risks"]
+        returning_watch = cached["returning_watch"]
+        availability_report = cached["availability_report"]
+        premium_excluded_ids = cached["premium_excluded_ids"]
+        allowance_data = cached["allowance_data"]
+        defense_profiles = cached["defense_profiles"]
+        defense_weight = cached["defense_weight"]
+        sim_kwargs = cached["sim_kwargs"]
+        redzone_profile = cached["redzone_profile"]
+        market_report = cached["market_report"]
+        players = cached["players"]
+        stat_draws = cached["stat_draws"]
+        paired_matchup_rows = cached["paired_matchup_rows"]
+        paired_market_rows = cached["paired_market_rows"]
+        simulation_component_audit = cached["simulation_component_audit"]
+        simulation_component_audit_error = cached["simulation_component_audit_error"]
+        selection_draws = cached["selection_draws"]
+        evaluation_draws = cached["evaluation_draws"]
+        player_prop_forecasts = cached["player_prop_forecasts"]
+        high_mean_flags = cached["high_mean_flags"]
+        observed_role_flags = cached["observed_role_flags"]
+        means = cached["means"]
+        role_trends = cached["role_trends"]
+        recent_role_lookup = cached["recent_role_lookup"]
+        audit = deepcopy(audit)
     questionable_ids = set()
     if exclude_questionable:
         for _, row in research["players"].iterrows():
@@ -327,9 +411,11 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
         if ident not in means or not np.isfinite(means[ident]) or means[ident] <= 0:
             continue
         player["proj"] = float(means[ident])
-        if player["Position"] != "DST" and player["proj"] < min_projected_points:
+        effective_player_floor = (portfolio_settings.min_player_points if portfolio_settings is not None else min_projected_points)
+        if player["Position"] != "DST" and player["proj"] < effective_player_floor:
             projection_floor_excluded_ids.add(ident)
-            continue
+            if portfolio_settings is None:
+                continue
         # Prefer *simulated* post-injury touch/target estimates over the
         # pre-simulation screening heuristic. Duplicate names are skipped:
         # the legacy stats adapter keys its detail by display name.
@@ -364,38 +450,71 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
                     player[target_key] = recent[source_key]
         player["projection_source"] += "; 10,000 football-stat scenarios"
         prepared.append(player)
-    candidates = build_classic_candidates(
-        prepared, count=(1200 if count <= 20 else 2000), attempts=200000, seed=seed,
-        salary_floor=49600, salary_cap=50000, max_exposure=exposure_limit,
-        min_wr_salary=min_wr, min_rb_salary=min_rb, require_opportunity=True)
-    mip_report={'enabled':False,'added_candidates':0}
-    if draft_manual_review:
-        from ai2_nfl_claude_candidates import supplemental_candidates
-        candidates,mip_report=supplemental_candidates(prepared,candidates,players,selection_draws,seed=seed,min_wr_salary=min_wr,min_rb_salary=min_rb)
-    if len(candidates) < count:
-        raise ValueError(
-            f"Only {len(candidates)} legal candidates under role and salary rules. "
-            "No partial portfolio exported.")
-    errors = []
-    qb_selection_diagnostics = {}
-    for efficiency in (0.95, 0.90, 0.85):
-        qb_selection_diagnostics.clear()
-        try:
-            ranked = select_simulated_portfolio(
-                candidates, players, selection_draws, count=count,
-                max_exposure=exposure_limit, upside_share=0.25,
-                premium_count=(5 if count == 20 else 0), min_wr_salary=min_wr, min_rb_salary=min_rb,
-                value_salary_ceiling=0, value_max_appearances=(2 if count <= 20 else max(2, int(count*0.35))),
-                premium_value_max_appearances=1, require_opportunity=True,
-                p90_efficiency_retention=efficiency,
-                premium_excluded_ids=premium_excluded_ids,
-                diagnostics=qb_selection_diagnostics,
-                validation_draws=evaluation_draws, small_slate=small_slate)
-            break
-        except ValueError as exc:
-            errors.append(str(exc))
+    portfolio_report = None
+    if portfolio_settings is not None:
+        from ai2_nfl_configurable_portfolio import (
+            build_configurable_portfolio, score_candidates, configurable_audit)
+        # Candidate generation is deliberately broader than the final limits.
+        # It must never introduce players that the existing opportunity gate
+        # excluded. Salary/mean/stack/min-player filters are enforced on output.
+        exposure_limit = portfolio_settings.max_exposure
+        candidate_key = (bool(exclude_questionable), min_wr, min_rb)
+        cached_candidates = (simulation_snapshot or {}).get("candidate_cache")
+        if cached_candidates is not None and cached_candidates["key"] == candidate_key:
+            candidates = cached_candidates["candidates"]
+            scored = cached_candidates["scored"]
+            mip_report = dict(cached_candidates["mip_report"])
+        else:
+            candidates = build_classic_candidates(
+                prepared, count=2000, attempts=200000, seed=seed,
+                salary_floor=47500, salary_cap=50000, max_exposure=.85,
+                min_wr_salary=min_wr, min_rb_salary=min_rb, require_opportunity=True)
+            mip_report = {"enabled":False,"added_candidates":0}
+            if draft_manual_review:
+                from ai2_nfl_claude_candidates import supplemental_candidates
+                candidates,mip_report=supplemental_candidates(
+                    prepared,candidates,players,selection_draws,seed=seed,
+                    min_wr_salary=min_wr,min_rb_salary=min_rb)
+            scored = score_candidates(candidates,players,selection_draws)
+            if simulation_snapshot is not None:
+                simulation_snapshot["candidate_cache"] = dict(key=candidate_key,
+                    candidates=candidates,scored=scored,mip_report=dict(mip_report))
+        ranked,portfolio_report = build_configurable_portfolio(scored,count,portfolio_settings)
+        qb_selection_diagnostics = configurable_audit(
+            scored,ranked,players,evaluation_draws,portfolio_settings)
     else:
-        raise ValueError("The model could not produce qualifying lineups: " + errors[-1])
+        candidates = build_classic_candidates(
+            prepared, count=(1200 if count <= 20 else 2000), attempts=200000, seed=seed,
+            salary_floor=49600, salary_cap=50000, max_exposure=exposure_limit,
+            min_wr_salary=min_wr, min_rb_salary=min_rb, require_opportunity=True)
+        mip_report={'enabled':False,'added_candidates':0}
+        if draft_manual_review:
+            from ai2_nfl_claude_candidates import supplemental_candidates
+            candidates,mip_report=supplemental_candidates(prepared,candidates,players,selection_draws,seed=seed,min_wr_salary=min_wr,min_rb_salary=min_rb)
+        if len(candidates) < count:
+            raise ValueError(
+                f"Only {len(candidates)} legal candidates under role and salary rules. "
+                "No partial portfolio exported.")
+        errors = []
+        qb_selection_diagnostics = {}
+        for efficiency in (0.95, 0.90, 0.85):
+            qb_selection_diagnostics.clear()
+            try:
+                ranked = select_simulated_portfolio(
+                    candidates, players, selection_draws, count=count,
+                    max_exposure=exposure_limit, upside_share=0.25,
+                    premium_count=(5 if count == 20 else 0), min_wr_salary=min_wr, min_rb_salary=min_rb,
+                    value_salary_ceiling=0, value_max_appearances=(2 if count <= 20 else max(2, int(count*0.35))),
+                    premium_value_max_appearances=1, require_opportunity=True,
+                    p90_efficiency_retention=efficiency,
+                    premium_excluded_ids=premium_excluded_ids,
+                    diagnostics=qb_selection_diagnostics,
+                    validation_draws=evaluation_draws, small_slate=small_slate)
+                break
+            except ValueError as exc:
+                errors.append(str(exc))
+        else:
+            raise ValueError("The model could not produce qualifying lineups: " + errors[-1])
     mip_report["selected_candidates"]=sum(x["candidate"].get("candidate_origin")=="CLAUDE_MIP" for x in ranked)
     mip_report["selected_lineup_numbers"]=[i for i,x in enumerate(ranked,1) if x["candidate"].get("candidate_origin")=="CLAUDE_MIP"]
     # Explain every verified QB's journey from salary slate / eligible WR-TE
@@ -566,8 +685,9 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
         "exclude_questionable": bool(exclude_questionable),
         "questionable_excluded_ids": sorted(questionable_ids),
         "small_slate": small_slate,
-        "min_projected_points": float(min_projected_points),
+        "min_projected_points": float(portfolio_settings.min_player_points if portfolio_settings is not None else min_projected_points),
         "projection_floor_excluded_ids": sorted(projection_floor_excluded_ids),
+        "configurable_portfolio": portfolio_report,
         "portfolio_exposure_limit": exposure_limit,
         "excluded_count": int(research.get("excluded_count", 0)),
         "news_feed": "No verified late-breaking news feed connected. Official game designations and published practice reports are checked; Sunday inactives and workload limits require a fresh check."}
@@ -582,7 +702,7 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
         row["Simulated"]=ident in sim_ids
         row["Candidate appearances"]=candidate_counts[ident]
         row["Selected appearances"]=selected_counts[ident]
-        row["Post-simulation candidate reason"]=(player_opportunity_evidence(player)[1] if player else ("Below minimum projected points" if ident in projection_floor_excluded_ids else "Not in prepared candidate pool"))
+        row["Post-simulation candidate reason"]=("Below minimum projected points" if ident in projection_floor_excluded_ids else player_opportunity_evidence(player)[1] if player else "Not in prepared candidate pool")
     summary = []
     for index, entry in enumerate(ranked, 1):
         roster = entry["candidate"]["players"]
@@ -655,7 +775,8 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
         "statistical_engine_version":str(stat_draws.get("__MODEL_VERSION__","UNKNOWN")),
         "availability_intelligence":availability_report,
         "summary": summary, "ranked": ranked,
-        "csv": export_classic_candidates([x["candidate"] for x in ranked]),
+        "csv": export_classic_candidates([x["candidate"] for x in ranked]) if ranked else "",
+        "configurable_portfolio": portfolio_report,
         "audit": audit, "seed": seed, "pregame_report": pregame_report,
         "player_simulation_audit": simulation_component_audit,
         "projection_review_flags": high_mean_flags,
