@@ -295,7 +295,8 @@ else:
         can_reuse = bool(custom_controls and saved_sim.get("inputs") is not None
             and sim_key and sim_key[0]==visible_salary_digest and sim_key[1]==int(seed_one)
             and sim_key[3]==bool(not release_ready) and sim_key[4]==float(role_strength))
-        fresh_build=st.button(f"REFRESH SOURCES + BUILD {requested_count} LINEUPS",
+        st.caption("Build My Lineups refreshes injury and market sources and runs the player simulation.")
+        fresh_build=st.button(f"BUILD MY {requested_count} LINEUPS",
             type="primary",key="nfl_one_build",use_container_width=True)
         rebuild=st.button("Rebuild portfolio using saved simulations",key="nfl_one_rebuild",
             disabled=not can_reuse, use_container_width=True)

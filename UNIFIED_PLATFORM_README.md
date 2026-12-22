@@ -172,7 +172,7 @@ caps enabled. All selected controls can be overridden. The existing strict
 optimizer is still available by disabling Customize Classic portfolio
 restrictions; the special 40-entry multi-seed plan retains its existing rules.
 
-Refresh sources + build performs the same player simulation and current
+Build My Lineups refreshes sources and performs the same player simulation and current
 source checks as before. Rebuild portfolio using saved simulations reuses
 the exact session snapshot and candidate scores (unless candidate eligibility
 changes); it does not refresh injury or market data. A new slate/seed/role
