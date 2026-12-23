@@ -358,6 +358,7 @@ else:
                             salaries_one,seed=seed,count=50,
                             simulation_mode=nfl_engine_mode,
                             availability_context=new_source_context,
+                            require_current_qb_starters=True,
                             draft_manual_review=not release_ready,
                             draft_role_defense_strength=role_strength,
                             small_slate_exposure=small_slate_exposure_ui / 100,
@@ -404,6 +405,7 @@ else:
                             salaries_one,seed=int(seed_one),count=int(requested_count),
                             simulation_mode=nfl_engine_mode,
                             availability_context=new_source_context,
+                            require_current_qb_starters=True,
                             draft_manual_review=not release_ready,
                             draft_role_defense_strength=role_strength,
                             retain_review_worlds=True,
@@ -588,6 +590,11 @@ else:
                            "storage needs attention: "+
                            st.session_state["ai2_nfl_manifest_storage_warning"])
             st.subheader("NFL engine and intelligence used for THIS build")
+            starter_report=output_one.get("qb_starter_intelligence") or []
+            if starter_report:
+                with st.expander("Current starting quarterback sources and rate provenance", expanded=False):
+                    st.dataframe(_ai2_pd.DataFrame(starter_report),use_container_width=True)
+                    st.caption("Expected starters, not final inactives. Empirical rate priors are not individual history.")
             status_report=output_one.get("availability_intelligence") or {}
             st.write("**Engine:** "+
                      ("Existing game engine + verified game-day statuses"

@@ -29,6 +29,7 @@ def create_observed_model_pool(research, *, draft_role_first=False):
     The separate capped workload estimator is used for evidence and diagnostics
     only. Never feed its adjusted rates into the game simulator as well.
     """
+    qb_starters = research.get("qb_starters")
     baseline = research["players"]
     raw_rates = research["raw_rates"]
     adjusted = research["adjusted_rates"]
@@ -73,12 +74,16 @@ def create_observed_model_pool(research, *, draft_role_first=False):
         pos = str(row["Position"]).upper().strip().replace("D/ST", "DST")
         team = _norm_team(row["Team"])
         status = str(row["current_status"]).upper().strip()
+        source_qb = bool(qb_starters is not None and pos == "QB")
+        if source_qb and (team not in qb_starters or _norm_name(name) != _norm_name(qb_starters[team]["player"])):
+            reject(ident,name,"Not the current source-backed starting QB")
+            continue
         if status in {"OUT", "O", "IR", "INACTIVE", "SUSPENDED", "PUP", "NFI", "DOUBTFUL", "D"}:
             if pos in {"QB", "RB", "WR", "TE"}:
                 outs.append({"player": name, "team": team})
             reject(ident,name, "confirmed unavailable")
             continue
-        if status in {"Q", "QUESTIONABLE"} and not (draft_role_first and pos in {"QB","RB","WR","TE"}):
+        if status in {"Q", "QUESTIONABLE"} and not source_qb and not (draft_role_first and pos in {"QB","RB","WR","TE"}):
             reject(ident,name, "questionable without verified availability")
             continue
         match = MATCHUP.match(str(row["Game Info"] or ""))
@@ -102,7 +107,7 @@ def create_observed_model_pool(research, *, draft_role_first=False):
         # backup must not bypass the gate because one CSV ID failed to join.
         from ai2_nfl_pregame_consistency import LOW_PRICE
         cheap = pos in LOW_PRICE and salary < LOW_PRICE[pos]
-        if not draft_role_first and cheap and (not evidence or evidence.get("Role gate") not in ("PASS","EMERGING_LIMITED")):
+        if not source_qb and not draft_role_first and cheap and (not evidence or evidence.get("Role gate") not in ("PASS","EMERGING_LIMITED")):
             reject(ident,name, "prebuild recurring-opportunity gate: " +
                             str((evidence or {}).get("Role rationale",
                                                    "No matching individual pregame usage evidence")))
@@ -125,14 +130,14 @@ def create_observed_model_pool(research, *, draft_role_first=False):
             last_week = int(_num(r.get("latest_observed_week")))
             games = int(_num(r.get("games_played")))
             # Do not rank a player on stale previous-season usage.
-            if last_season != season or week - last_week > 3 or games < 2:
+            if not source_qb and (last_season != season or week - last_week > 3 or games < 2):
                 reject(ident,name, "insufficient recent in-season observations")
                 continue
             carries = _num(a.get("carries_pg"))
             targets = _num(a.get("targets_pg"))
             touches = carries + targets
             passing = _num(r.get("pass_attempts_pg"))
-            if pos == "QB" and passing < 18:
+            if pos == "QB" and not source_qb and passing < 18:
                 reject(ident,name, "not a regular observed primary passer")
                 continue
             if pos == "RB" and touches < (.5 if draft_role_first else 6):
@@ -150,10 +155,15 @@ def create_observed_model_pool(research, *, draft_role_first=False):
                 continue
             source = (f"Own nflverse pregame statistical model; {games} observed games, "
                       f"{last_season} W{last_week}; injury-conditioned opportunities")
+        if source_qb:
+            source = str(r.get("source","")) + "; current QB: " + qb_starters[team]["source_url"]
         prepared.append({
             "ID": ident, "Name": name, "Position": pos, "TeamAbbrev": team,
             "draft_role_first":bool(draft_role_first),
-            "conditional_qb_active":bool(draft_role_first and pos=="QB" and status in {"Q","QUESTIONABLE"}),
+            "conditional_qb_active":bool((draft_role_first or source_qb) and pos=="QB" and status in {"Q","QUESTIONABLE"}),
+            "source_qb_starter":source_qb,
+            "qb_rate_kind":str(r.get("qb_rate_kind")) if source_qb and r is not None and pd.notna(r.get("qb_rate_kind")) else "observed_current_team" if source_qb else "",
+            "qb_starter_source":qb_starters[team]["source_url"] if source_qb else "",
             "draft_vacancy_reason":"; ".join(vacancy.get((team,pos),[])),
             "pregame_role_gate": (evidence or {}).get("Role gate", "UNAVAILABLE"),
             "emerging_role_limited": (evidence or {}).get("Role gate") == "EMERGING_LIMITED",
@@ -207,6 +217,9 @@ def create_observed_model_pool(research, *, draft_role_first=False):
         frame = frame[frame["game"].isin(complete)].reset_index(drop=True)
     if frame.empty or not {"QB", "RB", "WR", "TE", "DST"}.issubset(set(frame["Position"])):
         raise ValueError("Not enough observed, currently eligible players to simulate this slate")
+    if qb_starters is not None:
+        from ai2_nfl_current_qb import require_pool_starters
+        require_pool_starters(frame, qb_starters)
     included=set(frame["ID"].astype(str))
     coverage=[]
     for row in baseline.to_dict("records"):
