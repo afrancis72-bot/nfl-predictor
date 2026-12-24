@@ -27,11 +27,11 @@ def personnel_factors(active, absent, *, strength=.5):
     return (float(np.clip(1+strength*(ay/max(fy,.001)-1),.80,1.15)),
             float(np.clip(1+strength*(at/max(ft,.001)-1),.75,1.15)))
 
-def availability_masks(questionable, n, rng):
-    """Balanced stress cases per player, not a medical forecast."""
+def availability_masks(questionable, n, rng, *, conditional_active=False):
+    """Conditional-active projection or legacy balanced stress cases, not medical probabilities."""
     masks=np.ones((n,len(questionable)),dtype=bool)
     for j,q in enumerate(questionable):
-        if q:
+        if q and not conditional_active:
             order=rng.permutation(n)
             masks[order[:n//2],j]=False
     return masks
