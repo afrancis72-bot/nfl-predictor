@@ -41,7 +41,8 @@ def player_opportunity_evidence(row, *, value_ceiling=5000):
             return False, (f"Forecast {forecast:.2f} exceeds current-team season "
                            f"observed high {maximum:.2f}; verified role-change review required")
     if row.get("draft_role_first") is True and position in {"WR","RB","TE"}:
-        if str(row.get("dk_status","")).upper() in {"Q","QUESTIONABLE"}:
+        if (str(row.get("dk_status","")).strip().upper() in {"Q","QUESTIONABLE"}
+                and row.get("conditional_skill_active") is not True):
             return False,"Questionable: simulated in availability scenarios but not selectable until cleared"
         if row.get("opportunity_verified") is not True:
             return False,"Missing observed statistical role"

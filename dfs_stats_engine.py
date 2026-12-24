@@ -277,7 +277,7 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                              football_universe_target_week=None,
                              football_availability_snapshot=None,
                              football_availability_as_of_utc=None,
-                             draft_personnel=False, role_channel_ledger=None,
+                             draft_personnel=False, draft_questionable_conditional_active=False, role_channel_ledger=None,
                              historical_target_profiles=None,historical_target_strength=0.,
                              historical_target_season=None,historical_target_week=None,
                              historical_target_positions=('WR',),historical_carry_profiles=None,
@@ -956,9 +956,10 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                 'other_carry_allocation_budget_pg':float(carry_other)}
 
             tprob=np.append(np.maximum(target_rates,0),leftover); tprob=tprob/tprob.sum()
+            question=[]
             if draft_personnel and len(skill):
                 question=skill.get("dk_status",pd.Series("",index=skill.index)).astype(str).str.upper().isin(["Q","QUESTIONABLE"]).tolist()
-                masks=availability_masks(question,ns,rng)
+                masks=availability_masks(question,ns,rng,conditional_active=draft_questionable_conditional_active)
                 targ=scenario_allocation(rng,attempts,tprob,masks,_multinomial_rows,role_share_concentration)
             else:
                 masks=np.ones((ns,len(skill)),dtype=bool)
@@ -982,8 +983,8 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                     which=np.all(masks==mask,axis=1)
                     py,pt=personnel_factors([z for z,on in zip(named,mask) if on],absent+[z for z,on in zip(named,mask) if not on])
                     personnel_y[which]=py; personnel_td[which]=pt
-                stat_draws[f"__DRAFT_PERSONNEL__|{team}"]={"team":team,"questionable_worlds":[{"player":str(p["Name"]),"active_world_fraction":float(masks[:,j].mean())} for j,(_,p) in enumerate(skill.iterrows()) if not masks[:,j].all()],
-                    "named_receivers":list(skill["Name"].astype(str)), "mean_ypa_factor":float(personnel_y.mean()),"mean_pass_td_factor":float(personnel_td.mean()),"ypa_factor_range":[float(personnel_y.min()),float(personnel_y.max())],"pass_td_factor_range":[float(personnel_td.min()),float(personnel_td.max())],"availability_assumption":"Equal-weight sensitivity, not calibrated injury probabilities","calibrated":False}
+                stat_draws[f"__DRAFT_PERSONNEL__|{team}"]={"team":team,"questionable_worlds":[{"player":str(p["Name"]),"active_world_fraction":float(masks[:,j].mean()),"conditional_active":bool(draft_questionable_conditional_active)} for j,(_,p) in enumerate(skill.iterrows()) if question[j]],
+                    "named_receivers":list(skill["Name"].astype(str)), "mean_ypa_factor":float(personnel_y.mean()),"mean_pass_td_factor":float(personnel_td.mean()),"ypa_factor_range":[float(personnel_y.min()),float(personnel_y.max())],"pass_td_factor_range":[float(personnel_td.min()),float(personnel_td.max())],"availability_assumption":("Conditional on active; not a probability of playing or a workload clearance" if draft_questionable_conditional_active else "Equal-weight sensitivity, not calibrated injury probabilities"),"calibrated":False}
             team_rec_yd=np.zeros(ns); team_comp=np.zeros(ns); player_rec={}; player_rush={}
             for j,(_,p) in enumerate(skill.iterrows()):
                 z=rr[j]; tt=targ[:,j]
@@ -1368,6 +1369,9 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
                 for entry in ledger["questionable_worlds"]:
                     j=skill["Name"].astype(str).tolist().index(entry["player"])
                     for label,which in (("active",masks[:,j]),("inactive",~masks[:,j])):
+                        if not which.any():
+                            entry[label]=None
+                            continue
                         entry[label]={"mean_passing_yards":float(team_rec_yd[which].mean()),
                             "mean_passing_tds":float(pass_td[which].mean()),
                             "named_target_means":{str(p["Name"]):float(targ[which,k].mean()) for k,(_,p) in enumerate(skill.iterrows())}}

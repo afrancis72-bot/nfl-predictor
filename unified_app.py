@@ -227,7 +227,8 @@ else:
         custom_controls = bool(custom_controls and requested_count!=40)
         portfolio_settings = None
         small_slate_exposure_ui = 50
-        exclude_questionable_ui = st.checkbox("Exclude questionable players from lineups", value=False, key="nfl_exclude_questionable")
+        exclude_questionable_ui = st.checkbox("Exclude questionable players from lineups", value=False, key="nfl_exclude_questionable",
+            help="Draft skill-player forecasts are conditional on playing with historical workload, not a medical clearance. Verify official status before entering; questionable QBs still require clearance.")
         def _set_portfolio_controls(settings):
             values = _portfolio_asdict(settings) if isinstance(settings,PortfolioSettings) else settings
             for name,value in values.items():
@@ -576,6 +577,8 @@ else:
                     "all nine players per lineup, verify game-day status, "
                     "and change picks as needed in DraftKings or your "
                     "downloaded review spreadsheet. No automatic entry occurs.")
+            if output_one.get("questionable_projection_basis")=="CONDITIONAL_ACTIVE_REVIEW_ONLY":
+                st.warning("Questionable skill players: forecasts assume they play at historically estimated workload. This is not an availability probability or medical clearance. Review official status and possible limitations before entry.")
             manifest_bytes=st.session_state.get("ai2_nfl_build_manifest_bytes")
             if manifest_bytes:
                 st.download_button(

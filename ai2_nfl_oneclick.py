@@ -78,7 +78,8 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
     from hashlib import sha256
     from copy import deepcopy
     snapshot_key = (sha256(salaries[1]).hexdigest(), seed, simulation_mode,
-                    bool(draft_manual_review), role_defense_strength, bool(require_current_qb_starters))
+                    bool(draft_manual_review), role_defense_strength, bool(require_current_qb_starters),
+                    "conditional_active_skill_v1")
     cached = (simulation_snapshot or {}).get("inputs")
     if cached is not None and simulation_snapshot.get("key") != snapshot_key:
         raise ValueError("Saved simulation inputs do not match this slate; refresh first")
@@ -259,6 +260,7 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
             sim_kwargs.update(market_game_totals=market_lines,market_weight=market_weight)
         if draft_manual_review:
             sim_kwargs["draft_personnel"]=True
+            sim_kwargs["draft_questionable_conditional_active"]=True
         redzone_profile=research.get("draft_redzone_profiles")
         if redzone_profile and redzone_profile.get("players"):
             sim_kwargs.update(redzone_profiles=redzone_profile,redzone_strength=.5,
@@ -423,6 +425,9 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
         if ident not in means or not np.isfinite(means[ident]) or means[ident] <= 0:
             continue
         player["proj"] = float(means[ident])
+        if (draft_manual_review and player["Position"] in {"RB","WR","TE"}
+                and str(player.get("dk_status", "")).strip().upper() in {"Q","QUESTIONABLE"}):
+            player["conditional_skill_active"] = True
         effective_player_floor = (portfolio_settings.min_player_points if portfolio_settings is not None else min_projected_points)
         if player["Position"] != "DST" and player["proj"] < effective_player_floor:
             projection_floor_excluded_ids.add(ident)
@@ -807,6 +812,7 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
         "draft_role_defense_strength": role_defense_strength,
         "draft_role_first":bool(draft_manual_review),
         "draft_personnel_report":[v for k,v in stat_draws.items() if k.startswith("__DRAFT_PERSONNEL__|")],
+        "questionable_projection_basis": "CONDITIONAL_ACTIVE_REVIEW_ONLY" if draft_manual_review else "EXISTING_VERIFIED_AVAILABILITY",
         "draft_rush_efficiency_report":stat_draws.get("__DRAFT_RUSH_EFFICIENCY__",[]),
         "draft_individual_salary_floors":{"WR":min_wr,"RB":min_rb},
         "paired_matchup_projections": paired_matchup_rows,
