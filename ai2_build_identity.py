@@ -11,7 +11,7 @@ from pathlib import Path
 DEPLOY_REPOSITORY = "afrancis72-bot/nfl-predictor"
 DEPLOY_BRANCH = "feature/unified-ai2-platform"
 DEPLOY_ENTRYPOINT = "unified_app.py"
-RELEASE_LABEL = "2026-12-23 current QB starter intelligence candidate"
+RELEASE_LABEL = "2026-12-24 conditional questionable skill-player review candidate"
 
 
 @lru_cache(maxsize=1)
@@ -26,6 +26,7 @@ def deployed_build_identity():
              "ai2_nfl_auto_intelligence.py", "ai2_nfl_current_qb.py", "ai2_nfl_simulation_adapter.py", "dfs_stats_engine.py",
              "ai2_nfl_pregame_consistency.py", "ai2_nfl_input_integrity.py",
              "ai2_nfl_prop_intelligence.py", "ai2_nfl_fixed_roster_review.py",
+             "ai2_nfl_draft_personnel.py", "ai2_nfl_role_evidence.py",
              "ai2_nfl_showdown.py", "ai2_nfl_showdown_workspace.py")
     digest = hashlib.sha256()
     for name in paths:
