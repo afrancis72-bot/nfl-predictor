@@ -121,7 +121,7 @@ def input_lineage_rows(research):
                  "share of prior team games already played without them, where known")},
         {"Information": "Practice report and questionable designation",
          "Data use": "ELIGIBILITY_ONLY" if injury_available else "UNAVAILABLE",
-         "Why": "Questionable players are held out; no verified workload estimate for players playing hurt"},
+         "Why": "Classic review draft skill-player projections are conditional on playing; optional exclusion; no medically calibrated workload estimate. Verified release eligibility remains conservative."},
         {"Information": "Opponent fantasy points allowed by position",
          "Data use": "RESEARCH_ONLY" if available_allowance else "UNAVAILABLE",
          "Why": "Calculated for the defensive research panel but not fed into simulated offensive scoring"},
