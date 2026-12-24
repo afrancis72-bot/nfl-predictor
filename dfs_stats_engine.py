@@ -590,6 +590,10 @@ def simulate_stat_driven_dfs(pool, rates, n_sims=10000, seed=20261009, out_playe
             # games (not added together). This does not create a rostered QB.
             historical_qbs=r[(r['team'].astype(str)==team) &
                              (r['position'].astype(str).str.upper()=='QB')].copy()
+            # Cohort priors and transferred player estimates are not observed
+            # team-game volumes. Retain original team histories for pace.
+            if 'qb_rate_kind' in historical_qbs:
+                historical_qbs=historical_qbs[~historical_qbs['qb_rate_kind'].isin(('empirical_prior','transferred_or_sparse'))].copy()
             historical_qbs['_attempts']=pd.to_numeric(historical_qbs.get('pass_attempts_pg'),errors='coerce')
             historical_qbs['_games']=pd.to_numeric(historical_qbs.get('games_played'),errors='coerce').fillna(0).clip(lower=0)
             historical_qbs=historical_qbs[historical_qbs['_attempts'].notna() & (historical_qbs['_attempts']>0)]

@@ -52,7 +52,7 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
                              simulation_mode="existing", availability_context=None,
                              draft_manual_review=False, draft_role_defense_strength=0.0,
                              retain_review_worlds=False, small_slate_exposure=None, exclude_questionable=False, min_projected_points=0.0,
-                             portfolio_settings=None, simulation_snapshot=None):
+                             portfolio_settings=None, simulation_snapshot=None, require_current_qb_starters=False):
     """Build from the salary file; legacy projections argument is ignored."""
     from ai2_nfl_draft_matchup import review_strength, paired_projection_rows, draft_exposure_limit
     role_defense_strength=review_strength(draft_role_defense_strength,draft_manual_review)
@@ -78,14 +78,20 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
     from hashlib import sha256
     from copy import deepcopy
     snapshot_key = (sha256(salaries[1]).hexdigest(), seed, simulation_mode,
-                    bool(draft_manual_review), role_defense_strength)
+                    bool(draft_manual_review), role_defense_strength, bool(require_current_qb_starters))
     cached = (simulation_snapshot or {}).get("inputs")
     if cached is not None and simulation_snapshot.get("key") != snapshot_key:
         raise ValueError("Saved simulation inputs do not match this slate; refresh first")
     if cached is None:
         season, week = _slate_week(salaries)
-        research = (collect_automatic_baselines(salaries, season, week, draft_redzone=True)
-                    if draft_manual_review and role_defense_strength else collect_automatic_baselines(salaries, season, week))
+        research_kwargs = {}
+        if require_current_qb_starters:
+            research_kwargs["require_current_qb_starters"] = True
+        if draft_manual_review and role_defense_strength:
+            research_kwargs["draft_redzone"] = True
+        research = collect_automatic_baselines(salaries, season, week, **research_kwargs)
+        if require_current_qb_starters and not research.get("qb_starters"):
+            raise ValueError("No current starter sources; cannot build NFL Classic")
         missing_official_status=any(
             "Official NFL injury feed unavailable" in issue
             for issue in research["blockers"])
@@ -157,6 +163,9 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
                 game:snap for game,snap in source_snapshots.items()
                 if game in live_games
             }
+        if require_current_qb_starters:
+            from ai2_nfl_current_qb import require_pool_starters
+            require_pool_starters(pool, research["qb_starters"])
         # Player eligibility is evaluated for the current slate. Past human vetoes
         # are audit feedback, not permanent or automatically carried-forward bans.
         # Explicit current-slate exclusions would need to be confirmed separately.
@@ -361,6 +370,9 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
         season = cached["season"]
         week = cached["week"]
         research = cached["research"]
+        if require_current_qb_starters:
+            from ai2_nfl_current_qb import require_fresh_cached_starters
+            require_fresh_cached_starters(research.get("qb_starters"))
         missing_official_status = cached["missing_official_status"]
         pool = cached["pool"]
         raw_rates = cached["raw_rates"]
@@ -766,6 +778,7 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
             ident: [r["returning_player"] for r in matches]
             for ident,matches in returning_risks.items()},
         "lineup_role_warnings": lineup_role_warnings(ranked, role_trends),
+        "qb_starter_intelligence": research.get("qb_starter_report", []),
         "qb_selection_audit": qb_audit,
         "qb_selection_diagnostics": qb_selection_diagnostics,
         "counterfactual_holdout": qb_selection_diagnostics.get("independent_scenario_audit",{}),

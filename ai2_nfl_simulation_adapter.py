@@ -101,8 +101,19 @@ def run_verified_stat_simulation(pool, rates, *, n_sims=10000, seed=20261022, ou
     if source.isna().any() or source.eq("").any():
         raise ValueError("Historical source provenance must be nonempty")
     games = pd.to_numeric(rates["games_played"], errors="coerce")
-    if games.isna().any() or not games.between(1, 25).all():
-        raise ValueError("Historical games_played must be observed and between 1 and 25")
+    # Zero individual games are permitted only for the empirical cohort prior
+    # of a source-backed current starting QB. No invented individual counts.
+    from ai2_nfl_current_qb import PRIOR_SOURCE
+    prior = rates["source"].eq(PRIOR_SOURCE)
+    if prior.any():
+        sample = pd.to_numeric(rates.get("qb_prior_sample"),errors="coerce")
+        for i,row in rates[prior].iterrows():
+            match=active[active["Name"].eq(row["player"]) & active["TeamAbbrev"].eq(row["team"]) & active["Position"].eq("QB")]
+            if (len(match)!=1 or not bool(match.iloc[0].get("source_qb_starter",False))
+                    or row["position"]!="QB" or games.loc[i]!=0 or pd.isna(sample.loc[i]) or sample.loc[i]<50):
+                raise ValueError("Empirical QB prior requires source-backed starter and real cohort count")
+    if games.isna().any() or not (games.between(1,25) | (prior & games.eq(0))).all():
+        raise ValueError("Historical games_played must be observed and between 1 and 25; zero only for explicit QB empirical prior")
     # nflverse leaves inapplicable opportunity columns null (for example,
     # pass attempts for wide receivers). Do not reject legitimate observations
     # or silently convert missing *applicable* opportunity into zero.

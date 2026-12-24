@@ -27,7 +27,8 @@ UNAVAILABLE = frozenset({"OUT", "O", "IR", "INACTIVE", "SUSPENDED", "PUP", "NFI"
 
 def collect_automatic_baselines(salaries, season, week, *, history=None, injury_fetcher=None,
                                 snap_history=None, snap_fetcher=None,
-                                roster_history=None, roster_fetcher=None, draft_redzone=False):
+                                roster_history=None, roster_fetcher=None, draft_redzone=False,
+                                require_current_qb_starters=False):
     salary_rows = parse_csv_payload(salaries[1])
     if not salary_rows:
         raise ValueError("Salary slate contains no players")
@@ -208,7 +209,7 @@ def collect_automatic_baselines(salaries, season, week, *, history=None, injury_
                 "Historical rates are not a verified current-week role forecast"]
     if injury_issue:
         blockers.append("Official NFL injury feed unavailable: " + injury_issue)
-    return {
+    research = {
         "players": baseline, "raw_rates": rates, "adjusted_rates": adjusted_rates,
         "draft_redzone_profiles":redzone_profiles,"draft_redzone_issue":redzone_issue,
         "opponent_allowances": opponent_allowances, "opponent_history_issue": opponent_issue,
@@ -242,3 +243,9 @@ def collect_automatic_baselines(salaries, season, week, *, history=None, injury_
         "missing_count": len(missing), "missing_examples": missing["Name"].astype(str).head(6).tolist(),
         "injury_meta": injury_meta, "release_ready": False, "blockers": blockers,
     }
+
+    if require_current_qb_starters:
+        from ai2_nfl_current_qb import fetch_starters, condition_qb_rates
+        claims = fetch_starters(salary_rows, baseline, season, week)
+        research = condition_qb_rates(research, history, claims)
+    return research
