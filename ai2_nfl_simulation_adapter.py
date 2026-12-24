@@ -28,7 +28,7 @@ def run_verified_stat_simulation(pool, rates, *, n_sims=10000, seed=20261022, ou
                                  football_universe_target_week=None,
                                  football_availability_snapshots=None,
                                  football_availability_as_of_utc=None,
-                                 draft_personnel=False, market_game_totals=None,
+                                 draft_personnel=False, draft_questionable_conditional_active=False, market_game_totals=None,
                                  market_weight=0.):
     """Run the existing game-level engine only on explicitly verified inputs.
 
@@ -231,8 +231,12 @@ def run_verified_stat_simulation(pool, rates, *, n_sims=10000, seed=20261022, ou
     if redzone_strength:
         football_options.update(redzone_profiles=redzone_profiles,redzone_strength=redzone_strength,
             redzone_target_season=redzone_target_season,redzone_target_week=redzone_target_week)
+    if draft_questionable_conditional_active and not draft_personnel:
+        raise ValueError("Conditional-active projections require draft personnel mode")
     if draft_personnel:
         football_options["draft_personnel"]=True
+        if draft_questionable_conditional_active:
+            football_options["draft_questionable_conditional_active"]=True
     if market_weight:
         football_options.update(market_game_totals=market_game_totals,market_weight=market_weight)
     players,scores,stat_draws=simulate_stat_driven_dfs(
