@@ -563,6 +563,8 @@ else:
                 st.write("Proposed settings",suggestion["changes"])
                 st.button("Apply tested settings (then click Rebuild)",key="nfl_apply_tested_settings",
                     on_click=_set_portfolio_controls,args=(suggestion["changes"],))
+            elif report.get("diagnostics_deferred"):
+                st.info("The solver was interrupted. Any returned lineups passed your original restrictions. Alternative settings were not tested; a timeout is not proof that a complete portfolio is impossible.")
             elif issued<requested:
                 st.info("No tested single or combined adjustment produced the full count in the allotted solver time. Try a smaller request or adjust the sliders. The candidate search is finite.")
             if not issued:
