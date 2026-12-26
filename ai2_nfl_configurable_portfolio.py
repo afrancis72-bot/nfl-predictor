@@ -280,11 +280,17 @@ def verify_selected(selected, settings):
         raise ValueError("Final configurable portfolio failed combination cap")
 
 
-def build_configurable_portfolio(scored, count, settings, *, diagnostics=True):
+def build_configurable_portfolio(scored, count, settings, *, diagnostics=True, full_incumbent=None):
     if not isinstance(count,int) or not 1<=count<=150:
         raise ValueError("Request 1–150 lineups")
     pool, excluded, benchmark = eligible(scored, settings)
-    selected,status = _solve(pool,count,settings,12.)
+    if full_incumbent:
+        if len(full_incumbent)!=count or not {id(x) for x in full_incumbent} <= {id(x) for x in pool}:
+            raise ValueError("Portfolio-aware incumbent must be full and qualify against the combined benchmark")
+        verify_selected(full_incumbent,settings)
+        selected,status=full_incumbent,"Complete validated feasible portfolio (heuristic; not proven optimal)"
+    else:
+        selected,status = _solve(pool,count,settings,12.)
     report = dict(requested=count, generated=len(selected), status=status,
         generated_candidates=len(scored), qualifying_candidates=len(pool),
         candidate_rejections=excluded, best_candidate_mean=round(benchmark,2),
