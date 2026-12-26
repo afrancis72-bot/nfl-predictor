@@ -551,6 +551,9 @@ else:
             else:
                 st.warning(f"Partial portfolio: {issued} of {requested} lineups. Your restrictions have NOT been relaxed.")
             st.caption(f"{report['qualifying_candidates']} qualifying of {report['generated_candidates']} generated candidates · {report['status']}. Solver time limits are not proof of infeasibility.")
+            search=report.get("portfolio_aware_search")
+            if search:
+                st.caption(f"Portfolio-aware search: {search['added_candidates']} additional legal candidates; {search['elapsed_seconds']:.1f}s. An incomplete search does not establish infeasibility.")
             if report["candidate_rejections"]:
                 st.write("Candidate rejection counts (a lineup can fail more than one filter):",report["candidate_rejections"])
             if report["tests"]:
@@ -563,10 +566,21 @@ else:
                 st.write("Proposed settings",suggestion["changes"])
                 st.button("Apply tested settings (then click Rebuild)",key="nfl_apply_tested_settings",
                     on_click=_set_portfolio_controls,args=(suggestion["changes"],))
+            elif report.get("diagnostics_deferred"):
+                st.info("The solver was interrupted. Any returned lineups passed your original restrictions. No tested full-portfolio alternative is available; a timeout is not proof that a complete portfolio is impossible.")
             elif issued<requested:
                 st.info("No tested single or combined adjustment produced the full count in the allotted solver time. Try a smaller request or adjust the sliders. The candidate search is finite.")
             if not issued:
                 st.warning("No qualifying lineups to download. Saved simulations are retained; adjust restrictions and rebuild.")
+                # A failed portfolio does not invalidate the existing individual simulations.
+                props=output_one.get("player_prop_forecasts") or []
+                sims=output_one.get("player_simulation_audit") or []
+                if props:
+                    st.download_button("Download player prop forecasts",data=_ai2_pd.DataFrame(props).to_csv(index=False).encode(),
+                        file_name="team_ai2_nfl_player_prop_forecasts.csv",mime="text/csv",key="nfl_zero_lineup_props",on_click="ignore")
+                if sims:
+                    st.download_button("Download player simulation projections",data=_ai2_pd.DataFrame(sims).to_csv(index=False).encode(),
+                        file_name="team_ai2_nfl_player_simulation_audit.csv",mime="text/csv",key="nfl_zero_lineup_sims",on_click="ignore")
                 output_one=None
         if output_one:
             if output_one.get("draft_manual_review_only",not release_ready):

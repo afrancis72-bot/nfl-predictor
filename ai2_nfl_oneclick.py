@@ -465,7 +465,8 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
     portfolio_report = None
     if portfolio_settings is not None:
         from ai2_nfl_configurable_portfolio import (
-            build_configurable_portfolio, score_candidates, configurable_audit)
+            score_candidates, configurable_audit)
+        from ai2_nfl_diversified_search import build_diversified_portfolio
         # Candidate generation is deliberately broader than the final limits.
         # It must never introduce players that the existing opportunity gate
         # excluded. Salary/mean/stack/min-player filters are enforced on output.
@@ -491,7 +492,9 @@ def build_oneclick_portfolio(salaries, projections=None, *, seed=42, count=20,
             if simulation_snapshot is not None:
                 simulation_snapshot["candidate_cache"] = dict(key=candidate_key,
                     candidates=candidates,scored=scored,mip_report=dict(mip_report))
-        ranked,portfolio_report = build_configurable_portfolio(scored,count,portfolio_settings)
+        ranked,portfolio_report,scored = build_diversified_portfolio(
+            scored,prepared,players,selection_draws,count,portfolio_settings,
+            seed=seed,min_wr_salary=min_wr,min_rb_salary=min_rb)
         qb_selection_diagnostics = configurable_audit(
             scored,ranked,players,evaluation_draws,portfolio_settings)
     else:
